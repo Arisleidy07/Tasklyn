@@ -108,7 +108,7 @@ export default function TechniciansPage() {
       >
         <div className="mb-8">
           <h1 className="text-3xl font-bold mb-2" style={{ color: "var(--text-primary)" }}>
-            Técnicos
+            Reportes
           </h1>
           <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
             Gestión de reportes diarios de técnicos

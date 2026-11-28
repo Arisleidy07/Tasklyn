@@ -1209,6 +1209,12 @@ html.dark {
    SIDEBAR ACTIVE INDICATOR
    ============================================ */
 
+/* The indicator is absolute: every menu link must be its containing block,
+   otherwise it lands next to an unrelated item (e.g. "Historial"). */
+.sidebar-item {
+  position: relative;
+}
+
 .sidebar-indicator {
   position: absolute;
   left: 0;
