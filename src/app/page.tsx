@@ -71,11 +71,11 @@ export default function LandingPage() {
 
   const handlePrimaryAction = () => {
     if (isAuthenticated || user) {
-      router.push("/dashboard");
+      router.push("/activity");
       return;
     }
     if (typeof window !== "undefined") {
-      localStorage.setItem("tasklyn-redirect-after-login", "/dashboard");
+      localStorage.setItem("tasklyn-redirect-after-login", "/activity");
     }
     login();
   };
@@ -83,10 +83,10 @@ export default function LandingPage() {
   const handleSelectPlan = (planId: string) => {
     if (planId === "free") {
       if (isAuthenticated || user) {
-        router.push("/dashboard");
+        router.push("/activity");
       } else {
         if (typeof window !== "undefined") {
-          localStorage.setItem("tasklyn-redirect-after-login", "/dashboard");
+          localStorage.setItem("tasklyn-redirect-after-login", "/activity");
         }
         login();
       }
@@ -199,7 +199,7 @@ export default function LandingPage() {
             icon={<ArrowRight size={16} />}
             className="rounded-full bg-blue-600 hover:bg-blue-500 text-white border-none shadow-[0_8px_24px_rgba(37,99,235,0.35)] lg:h-11 lg:px-6 lg:text-[15px]"
           >
-            {isAuthenticated || user ? "Mis listas" : "Empezar"}
+            {isAuthenticated || user ? "Abrir Tasklyn" : "Empezar"}
           </Button>
         </div>
       </header>
@@ -356,7 +356,7 @@ export default function LandingPage() {
               className="bg-blue-600 hover:bg-blue-500 text-white border-none lg:h-[3.4rem] lg:px-9 lg:text-base"
             >
               {isAuthenticated || user
-                ? "Ir a mis listas"
+                ? "Ir al Centro de actividad"
                 : "Crear cuenta gratis"}
             </Button>
           </motion.div>

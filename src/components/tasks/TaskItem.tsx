@@ -142,7 +142,13 @@ function TaskItem({
   selected = false,
   onToggleSelect,
 }: TaskItemProps) {
-  const [showDetailPanel, setShowDetailPanel] = useState(false);
+  // Deep link: /lists/:id?task=<taskId> opens this task's full view
+  // (used by the Activity Center and notifications).
+  const [showDetailPanel, setShowDetailPanel] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("task") === task.id,
+  );
   const [editingTitle, setEditingTitle] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [savingTitle, setSavingTitle] = useState(false);
@@ -561,7 +567,14 @@ function TaskItem({
       <TaskDetailPanel
         task={task}
         isOpen={showDetailPanel}
-        onClose={() => setShowDetailPanel(false)}
+        onClose={() => {
+          setShowDetailPanel(false);
+          const url = new URL(window.location.href);
+          if (url.searchParams.get("task") === task.id) {
+            url.searchParams.delete("task");
+            window.history.replaceState(null, "", url.pathname + url.search);
+          }
+        }}
         role={role}
         memberNames={memberNames}
         listMembers={listMembers}

@@ -192,14 +192,8 @@ export default function PendingFilesGrid({
                 )}
               </div>
 
-              {status === "error" && (
-                <div className="absolute inset-x-0 top-0 p-1.5 bg-black/70 pointer-events-none">
-                  <p className="text-[10px] leading-tight text-red-200 line-clamp-3">
-                    {it.error || "No se pudo subir este archivo. Inténtalo nuevamente."}
-                  </p>
-                </div>
-              )}
-
+              {/* The full error text is shown in UploadErrorDialog, never
+                  on top of the preview. */}
               {status === "error" && onRetry && (
                 <button
                   type="button"

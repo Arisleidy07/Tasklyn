@@ -14,6 +14,10 @@ interface ConfettiPiece {
   color: string;
   delay: number;
   size: number;
+  drift: number;
+  spin: number;
+  duration: number;
+  round: boolean;
 }
 
 export default function Confetti({ active }: { active: boolean }) {
@@ -31,6 +35,10 @@ export default function Confetti({ active }: { active: boolean }) {
       color: colors[Math.floor(Math.random() * colors.length)],
       delay: Math.random() * 0.25,
       size: 6 + Math.random() * 6,
+      drift: Math.random() * 20 - 10,
+      spin: Math.random() * 720,
+      duration: 1.8 + Math.random() * 0.7,
+      round: Math.random() > 0.5,
     }));
     setPieces(next);
 
@@ -52,13 +60,13 @@ export default function Confetti({ active }: { active: boolean }) {
             }}
             animate={{
               y: "110vh",
-              x: `${p.x + (Math.random() * 20 - 10)}vw`,
+              x: `${p.x + p.drift}vw`,
               opacity: [1, 1, 0],
-              rotate: Math.random() * 720,
+              rotate: p.spin,
             }}
             exit={{ opacity: 0 }}
             transition={{
-              duration: 1.8 + Math.random() * 0.7,
+              duration: p.duration,
               delay: p.delay,
               ease: "linear",
             }}
@@ -67,7 +75,7 @@ export default function Confetti({ active }: { active: boolean }) {
               width: p.size,
               height: p.size,
               backgroundColor: p.color,
-              borderRadius: Math.random() > 0.5 ? "50%" : "0%",
+              borderRadius: p.round ? "50%" : "0%",
             }}
           />
         ))}

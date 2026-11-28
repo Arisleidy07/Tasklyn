@@ -24,6 +24,7 @@ import { useTaskStore } from "@/stores/taskStore";
 import { useAuthStore } from "@/stores/authStore";
 import { canEditTask, canDeleteTask, canArchiveTask } from "@/lib/permissions";
 import FilePickerButtons from "@/components/attachments/FilePickerButtons";
+import UploadErrorDialog, { type UploadFailure } from "@/components/ui/UploadErrorDialog";
 import PendingFilesGrid, {
   pendingFileId,
   revokeObjectUrlFor,
@@ -34,9 +35,8 @@ import TaskComments from "./TaskComments";
 import ReminderPicker from "./pickers/ReminderPicker";
 import DueDatePicker from "./pickers/DueDatePicker";
 import AutoResizeTextarea from "@/components/ui/AutoResizeTextarea";
-import Button from "@/components/ui/Button";
-import Modal from "@/components/ui/Modal";
 import { useUserProfiles } from "@/hooks/useUserProfiles";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { timeAgo } from "@/lib/utils";
 import { subscribeToTaskHistory } from "@/lib/firestore";
 import {
@@ -69,6 +69,7 @@ import {
   Download,
   Loader2,
   Link as LinkIcon,
+  MoreHorizontal,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -282,40 +283,60 @@ function reminderQuickOptions() {
   ];
 }
 
-function Section({
+/** Property block used in the side column (desktop) and the properties card (mobile). */
+function PropRow({
   icon,
   label,
   children,
   action,
-  dense,
 }: {
   icon: React.ReactNode;
-  label?: string;
+  label: string;
   children: React.ReactNode;
   action?: React.ReactNode;
-  dense?: boolean;
 }) {
   return (
-    <div className={cn("flex items-start", dense ? "gap-2" : "gap-3")}>
-      <div
-        className="flex-shrink-0 w-8 h-8 rounded-lg flex items-center justify-center"
-        style={{ backgroundColor: "var(--bg-secondary)" }}
-      >
-        {icon}
+    <div className="min-w-0">
+      <div className="flex items-center justify-between gap-2 mb-2 min-h-[24px]">
+        <span className="tl-label">
+          {icon}
+          {label}
+        </span>
+        {action}
       </div>
-      <div className="flex-1 min-w-0">
-        {label && (
-          <p
-            className="text-[var(--text-xs)] font-medium mb-1"
-            style={{ color: "var(--text-tertiary)" }}
-          >
-            {label}
-          </p>
-        )}
-        {children}
-      </div>
-      {action && <div className="flex-shrink-0">{action}</div>}
+      {children}
     </div>
+  );
+}
+
+/** Content block used in the main column. */
+function Block({
+  icon,
+  label,
+  count,
+  children,
+  action,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  count?: number;
+  children: React.ReactNode;
+  action?: React.ReactNode;
+}) {
+  return (
+    <section className="min-w-0">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <h3 className="tl-heading">
+          <span style={{ color: "var(--text-tertiary)" }}>{icon}</span>
+          {label}
+          {typeof count === "number" && count > 0 && (
+            <span className="tl-tab-count">{count}</span>
+          )}
+        </h3>
+        {action}
+      </div>
+      {children}
+    </section>
   );
 }
 
@@ -324,17 +345,18 @@ function IconButton({
   icon,
   title,
   href,
-  color = "var(--text-tertiary)",
+  danger,
 }: {
   onClick?: () => void;
   icon: React.ReactNode;
   title: string;
   href?: string;
-  color?: string;
+  danger?: boolean;
 }) {
-  const className =
-    "min-w-10 min-h-10 p-1.5 rounded-md transition-colors hover:bg-[var(--bg-secondary)] flex items-center justify-center";
-  const style = { color };
+  const className = cn(
+    "tl-icon-btn tl-icon-btn-sm",
+    danger && "tl-icon-btn-danger",
+  );
   if (href) {
     return (
       <a
@@ -342,8 +364,8 @@ function IconButton({
         target="_blank"
         rel="noopener noreferrer"
         className={className}
-        style={style}
         title={title}
+        aria-label={title}
         onClick={(e) => e.stopPropagation()}
       >
         {icon}
@@ -351,10 +373,33 @@ function IconButton({
     );
   }
   return (
-    <button onClick={onClick} className={className} style={style} title={title}>
+    <button
+      type="button"
+      onClick={onClick}
+      className={className}
+      title={title}
+      aria-label={title}
+    >
       {icon}
     </button>
   );
+}
+
+const PRIORITY_OPTIONS = [
+  { value: "low" as const, label: "Baja", color: "#22c55e" },
+  { value: "medium" as const, label: "Media", color: "#f59e0b" },
+  { value: "high" as const, label: "Alta", color: "#f97316" },
+  { value: "urgent" as const, label: "Urgente", color: "#ef4444" },
+];
+
+function initialsOf(name: string): string {
+  return name
+    .split(" ")
+    .map((n) => n[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
 }
 
 export default function TaskDetailPanel({
@@ -387,6 +432,7 @@ export default function TaskDetailPanel({
   const [attachments, setAttachments] = useState<TaskAttachment[]>([]);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadFailures, setUploadFailures] = useState<UploadFailure[]>([]);
   const [pendingFiles, setPendingFiles] = useState<PendingFileItem[]>([]);
   const pendingFilesRef = useRef<PendingFileItem[]>([]);
   useEffect(() => {
@@ -408,6 +454,12 @@ export default function TaskDetailPanel({
   } | null>(null);
   const [reminderPickerOpen, setReminderPickerOpen] = useState(false);
   const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [activityTab, setActivityTab] = useState<"comments" | "history">(
+    "comments",
+  );
+  const isDesktop = useMediaQuery("(min-width: 640px)");
+  const isWide = useMediaQuery("(min-width: 1024px)");
 
   const canEdit = canEditTask(role);
   const canDelete = canDeleteTask(role);
@@ -605,18 +657,9 @@ export default function TaskDetailPanel({
   // Subscribe to attachments subcollection
   useEffect(() => {
     if (!task?.id || !isOpen) return;
-    console.log(
-      "[TaskDetailPanel] Subscribing to attachments for task:",
-      task.id,
-    );
     const unsubscribe = useTaskStore
       .getState()
       .subscribeToAttachments(task.id, (atts) => {
-        console.log(
-          "[TaskDetailPanel] Received attachments:",
-          atts.length,
-          atts,
-        );
         setAttachments(atts);
       });
     return () => unsubscribe();
@@ -716,7 +759,7 @@ export default function TaskDetailPanel({
     if (task.dueDate) {
       lines.push(
         "",
-        `📅 ${new Date(task.dueDate).toLocaleDateString("es-ES", {
+        `📅 ${new Date(task.dueDate + "T00:00:00").toLocaleDateString("es-ES", {
           weekday: "long",
           day: "numeric",
           month: "long",
@@ -925,7 +968,8 @@ export default function TaskDetailPanel({
       setPendingFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...data } : f)));
 
     let ok = 0;
-    const failed: string[] = [];
+    setUploadFailures([]);
+    const failed: UploadFailure[] = [];
     for (const item of queue) {
       patch(item.id, { status: "uploading", progress: 0, error: undefined });
       try {
@@ -942,7 +986,7 @@ export default function TaskDetailPanel({
         const message =
           error instanceof Error ? error.message : "No se pudo subir el archivo.";
         console.error("[uploadPendingFiles]", item.file.name, error);
-        failed.push(message);
+        failed.push({ name: item.file.name, message });
         patch(item.id, { status: "error", error: message });
       }
     }
@@ -950,10 +994,10 @@ export default function TaskDetailPanel({
 
     if (failed.length === 0) {
       showToast(ok === 1 ? "Archivo guardado" : `${ok} archivos guardados`);
-    } else if (ok > 0) {
-      showToast(`${ok} de ${queue.length} archivos guardados. Revisa los que fallaron y pulsa Reintentar.`);
     } else {
-      showToast(failed[0] || "No se pudo subir ningún archivo. Inténtalo nuevamente.");
+      // Full error text in a modal (never over the previews); files stay selected
+      if (ok > 0) showToast(`${ok} de ${queue.length} archivos guardados`);
+      setUploadFailures(failed);
     }
   };
 
@@ -1011,1259 +1055,873 @@ export default function TaskDetailPanel({
   const videos = attachments.filter((a) => a.category === "video");
   const files = attachments.filter((a) => a.category === "file");
 
-  // ─── PANEL CONTENT ─────────────────────────────────────────────
-  const panelContent = (
-    <div
-      className="flex flex-col h-full"
-      style={{ backgroundColor: "var(--bg-card)" }}
-    >
-      {/* Header actions */}
-      <div
-        className="flex-shrink-0 flex items-center justify-end gap-0.5 px-4 py-3 border-b"
-        style={{ borderColor: "var(--border-color)" }}
-      >
-        <button
-          onClick={handleCopyTask}
-          title="Copiar para compartir"
-          className="min-w-10 min-h-10 p-2 rounded-lg transition-colors duration-150 flex items-center justify-center hover:bg-[var(--bg-secondary)]"
-          style={{ color: "var(--text-secondary)" }}
-        >
-          <Copy size={16} />
-        </button>
-        {canArchive && (
-          <button
-            onClick={handleArchive}
-            title="Archivar"
-            className="min-w-10 min-h-10 p-2 rounded-lg transition-colors duration-150 flex items-center justify-center hover:bg-[var(--bg-secondary)]"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            <Archive size={16} />
-          </button>
-        )}
-        {canDelete && (
-          <button
-            onClick={() => setShowDeleteConfirm(true)}
-            title="Eliminar"
-            className="min-w-10 min-h-10 p-2 rounded-lg transition-colors duration-150 flex items-center justify-center hover:bg-[var(--bg-error)] hover:text-[var(--text-error)]"
-            style={{ color: "var(--text-tertiary)" }}
-          >
-            <Trash2 size={16} />
-          </button>
-        )}
-        <button
-          onClick={onClose}
-          className="min-w-10 min-h-10 p-2 rounded-lg transition-colors duration-150 ml-0.5 flex items-center justify-center hover:bg-[var(--bg-secondary)]"
-          style={{ color: "var(--text-tertiary)" }}
-        >
-          <X size={18} />
-        </button>
-      </div>
+  // ─── STATUS ────────────────────────────────────────────────────
+  const todayISO = toISODate(new Date());
+  const isOverdue =
+    !isCompleted && !!task.dueDate && task.dueDate < todayISO;
+  const status = isCompleted
+    ? { label: "Completada", color: "var(--text-success)", bg: "var(--bg-success)" }
+    : isOverdue
+      ? { label: "Vencida", color: "var(--text-error)", bg: "var(--bg-error)" }
+      : { label: "Pendiente", color: "var(--accent)", bg: "var(--accent-soft)" };
+  const activePriority = PRIORITY_OPTIONS.find((p) => p.value === localPriority);
 
-      {/* Scrollable body */}
-      <div
-        className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain"
-        style={{
-          paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 100px)",
-          touchAction: "pan-y",
-          WebkitOverflowScrolling: "touch",
-        }}
-      >
-        <div className="px-4 py-5 space-y-5">
-          {/* Title */}
-          <div className="flex items-start gap-3">
-            {canEdit ? (
-              <div
-                className="flex-1 rounded-[var(--radius-lg)] border focus-within:border-[var(--border-input-focus)] focus-within:ring-2 focus-within:ring-[var(--border-input-focus)]/15 transition-all overflow-hidden"
+  // ─── PROPERTY BLOCKS ───────────────────────────────────────────
+  const priorityBlock = (canEdit || activePriority) && (
+    <PropRow
+      icon={<AlertCircle size={13} />}
+      label="Prioridad"
+    >
+      {canEdit ? (
+        <div className={cn("grid gap-1.5", isWide ? "grid-cols-2" : "grid-cols-4")} role="radiogroup" aria-label="Prioridad">
+          {PRIORITY_OPTIONS.map((p) => {
+            const active = localPriority === p.value;
+            return (
+              <button
+                key={p.value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => handlePriorityChange(p.value)}
+                onBlur={flushPending}
+                className="h-9 px-1 rounded-lg text-[12px] font-medium flex items-center justify-center gap-1.5 border transition-colors min-w-0"
                 style={{
-                  backgroundColor: "var(--bg-secondary)",
-                  borderColor: "var(--border-input)",
+                  backgroundColor: active ? `${p.color}1a` : "var(--bg-card)",
+                  borderColor: active ? p.color : "var(--border-color)",
+                  color: active ? "var(--text-primary)" : "var(--text-secondary)",
                 }}
               >
-                <input
-                  value={localTitle}
-                  onChange={(e) => handleTitleChange(e.target.value)}
-                  onBlur={flushPending}
-                  className="w-full bg-transparent px-3 py-2.5 focus:outline-none text-[var(--text-xl)] font-bold leading-tight placeholder:text-[var(--text-muted)]"
-                  style={{ color: "var(--text-primary)" }}
-                  placeholder="Título de la tarea"
-                />
-              </div>
-            ) : (
-              <h2
-                className="flex-1 text-[var(--text-xl)] font-bold leading-tight"
-                style={{ color: "var(--text-primary)" }}
-              >
-                {task.title}
-              </h2>
-            )}
-          </div>
+                <span className="tl-dot" style={{ backgroundColor: p.color }} />
+                <span className="truncate">{p.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        activePriority && (
+          <span className="tl-badge" style={{ backgroundColor: `${activePriority.color}1a`, color: "var(--text-primary)" }}>
+            <span className="tl-dot" style={{ backgroundColor: activePriority.color }} />
+            {activePriority.label}
+          </span>
+        )
+      )}
+    </PropRow>
+  );
 
-          {/* Description */}
-          {(canEdit || task.description) && (
-            <Section
-              icon={
-                <FileText size={16} style={{ color: "var(--text-tertiary)" }} />
-              }
-              label="Descripción"
+  const dateBlock = (
+    <PropRow
+      icon={<CalendarDays size={13} />}
+      label="Fecha límite"
+      action={
+        canEdit && task.dueDate ? (
+          <IconButton icon={<X size={14} />} title="Quitar fecha" onClick={() => handleQuickDate(null)} danger />
+        ) : undefined
+      }
+    >
+      <div className="space-y-2">
+        <div className="flex items-stretch gap-2">
+          {canEdit ? (
+            <button
+              type="button"
+              onClick={() => setDatePickerOpen(true)}
+              className="tl-field flex-1"
+              style={{ color: isOverdue ? "var(--text-error)" : task.dueDate ? "var(--text-primary)" : "var(--text-tertiary)" }}
             >
-              {canEdit ? (
-                <div
-                  className="rounded-[var(--radius-lg)] border overflow-hidden focus-within:border-[var(--border-input-focus)] focus-within:ring-2 focus-within:ring-[var(--border-input-focus)]/15 transition-all"
-                  style={{
-                    backgroundColor: "var(--bg-secondary)",
-                    borderColor: "var(--border-input)",
-                  }}
-                >
-                  <AutoResizeTextarea
-                    value={localDescription}
-                    onChange={handleDescriptionChange}
-                    onBlur={flushPending}
-                    placeholder="Añade una descripción..."
-                    className="text-[var(--text-base)] px-3 py-2.5 w-full leading-relaxed bg-transparent"
-                    minRows={2}
-                  />
-                </div>
-              ) : (
-                <p
-                  className="text-[var(--text-base)] leading-relaxed"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  {task.description}
-                </p>
-              )}
-            </Section>
-          )}
-
-          {/* Priority */}
-          {canEdit && (
-            <Section
-              icon={
-                <AlertCircle
-                  size={16}
-                  style={{ color: "var(--text-tertiary)" }}
-                />
-              }
-              label="Prioridad"
-            >
-              <div className="flex gap-2">
-                {[
-                  { value: "low" as const, label: "Baja", color: "#22c55e" },
-                  {
-                    value: "medium" as const,
-                    label: "Media",
-                    color: "#f59e0b",
-                  },
-                  { value: "high" as const, label: "Alta", color: "#f97316" },
-                  {
-                    value: "urgent" as const,
-                    label: "Urgente",
-                    color: "#ef4444",
-                  },
-                ].map((priority) => (
-                  <button
-                    key={priority.value}
-                    type="button"
-                    onClick={() => handlePriorityChange(priority.value)}
-                    onBlur={flushPending}
-                    className={cn(
-                      "flex-1 min-h-10 py-2 px-3 rounded-lg text-xs font-medium transition-all active:scale-[0.98]",
-                      localPriority === priority.value
-                        ? "text-[var(--text-inverse)] shadow-sm"
-                        : "opacity-70 hover:opacity-100",
-                    )}
-                    style={{
-                      backgroundColor:
-                        localPriority === priority.value
-                          ? priority.color
-                          : "var(--bg-secondary)",
-                    }}
-                  >
-                    {priority.label}
-                  </button>
-                ))}
-              </div>
-            </Section>
-          )}
-
-          {/* Phones */}
-          {(canEdit || task.phoneNumbers?.some((p) => p.trim())) && (
-            <Section
-              icon={
-                <Phone size={16} style={{ color: "var(--text-success)" }} />
-              }
-              label="Teléfono"
-            >
-              <div className="space-y-2">
-                {canEdit ? (
-                  <>
-                    {localPhones.map((phone, i) => (
-                      <div
-                        key={i}
-                        className="flex flex-col sm:flex-row sm:items-center gap-2"
-                      >
-                        <div
-                          className="flex items-center gap-2 flex-1 min-w-0 w-full rounded-[var(--radius-lg)] border px-3 py-2 min-h-10 focus-within:border-[var(--border-input-focus)] focus-within:ring-2 focus-within:ring-[var(--border-input-focus)]/15 transition-all"
-                          style={{
-                            backgroundColor: "var(--bg-secondary)",
-                            borderColor: "var(--border-input)",
-                          }}
-                        >
-                          <input
-                            type="tel"
-                            value={phone}
-                            onChange={(e) =>
-                              handlePhoneChange(i, e.target.value)
-                            }
-                            onBlur={flushPending}
-                            placeholder="809-555-5555"
-                            className="flex-1 min-w-0 text-[var(--text-base)] bg-transparent focus:outline-none"
-                            style={{ color: "var(--text-primary)" }}
-                          />
-                        </div>
-                        <div className="flex items-center gap-0.5 sm:flex-shrink-0">
-                          <IconButton
-                            icon={<Copy size={14} />}
-                            title="Copiar"
-                            onClick={() => {
-                              if (phone.trim())
-                                copyToClipboard(phone.trim(), showToast);
-                            }}
-                          />
-                          <IconButton
-                            icon={<Phone size={14} />}
-                            title="Llamar"
-                            href={
-                              phone.trim()
-                                ? `tel:${phone.trim().replace(/\s/g, "")}`
-                                : undefined
-                            }
-                          />
-                          <IconButton
-                            icon={<MessageCircle size={14} />}
-                            title="WhatsApp"
-                            href={
-                              phone.trim()
-                                ? `https://wa.me/${formatPhoneForWhatsApp(phone.trim())}`
-                                : undefined
-                            }
-                            color="var(--text-success)"
-                          />
-                          {localPhones.length > 1 && (
-                            <IconButton
-                              icon={<X size={14} />}
-                              title="Eliminar"
-                              onClick={() => handleRemovePhone(i)}
-                              color="var(--text-error)"
-                            />
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                    <button
-                      onClick={handleAddPhone}
-                      className="flex items-center gap-1 text-[var(--text-xs)] font-medium px-2 py-1 rounded-md transition-colors hover:bg-[var(--bg-secondary)]"
-                      style={{ color: "var(--text-link)" }}
-                    >
-                      <Plus size={12} /> Añadir teléfono
-                    </button>
-                  </>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {task.phoneNumbers
-                      ?.filter((p) => p.trim())
-                      .map((p, i) => (
-                        <div
-                          key={i}
-                          className="flex items-center gap-1 rounded-[var(--radius-lg)] border px-3 py-2"
-                          style={{
-                            backgroundColor: "var(--bg-secondary)",
-                            borderColor: "var(--border-input)",
-                          }}
-                        >
-                          <span style={{ color: "var(--text-primary)" }}>
-                            {p}
-                          </span>
-                          <div className="flex items-center gap-0.5 ml-1">
-                            <IconButton
-                              icon={<Copy size={14} />}
-                              title="Copiar"
-                              onClick={() =>
-                                copyToClipboard(p.trim(), showToast)
-                              }
-                            />
-                            <IconButton
-                              icon={<Phone size={14} />}
-                              title="Llamar"
-                              href={`tel:${p.trim().replace(/\s/g, "")}`}
-                            />
-                            <IconButton
-                              icon={<MessageCircle size={14} />}
-                              title="WhatsApp"
-                              href={`https://wa.me/${formatPhoneForWhatsApp(p.trim())}`}
-                              color="var(--text-success)"
-                            />
-                          </div>
-                        </div>
-                      ))}
-                  </div>
-                )}
-              </div>
-            </Section>
-          )}
-
-          {/* Location */}
-          {(canEdit || resolvedLocation) && (
-            <Section
-              icon={<MapPin size={16} style={{ color: "var(--text-info)" }} />}
-              label="Ubicación"
-              action={
-                canEdit &&
-                (localLocation.trim() || localLocationUrl.trim()) && (
-                  <IconButton
-                    icon={<X size={14} />}
-                    title="Eliminar ubicación"
-                    onClick={handleClearLocation}
-                    color="var(--text-error)"
-                  />
-                )
-              }
-            >
-              <div className="space-y-3">
-                {canEdit && (
-                  <>
-                    <div>
-                      <label
-                        htmlFor="task-location-address"
-                        className="block text-[var(--text-xs)] font-medium mb-1"
-                        style={{ color: "var(--text-tertiary)" }}
-                      >
-                        Dirección o lugar
-                      </label>
-                      <div
-                        className="flex items-start gap-2 rounded-[var(--radius-lg)] border px-3 py-2 focus-within:border-[var(--border-input-focus)] focus-within:ring-2 focus-within:ring-[var(--border-input-focus)]/15 transition-all"
-                        style={{
-                          backgroundColor: "var(--bg-secondary)",
-                          borderColor: "var(--border-input)",
-                        }}
-                      >
-                        <MapPin
-                          size={14}
-                          className="flex-shrink-0 mt-1"
-                          style={{ color: "var(--text-tertiary)" }}
-                        />
-                        <textarea
-                          id="task-location-address"
-                          ref={locationAreaRef}
-                          value={localLocation}
-                          onChange={(e) => handleLocationChange(e.target.value)}
-                          onBlur={flushPending}
-                          placeholder="Av. 27 de Febrero, Santiago…"
-                          aria-label="Dirección o nombre del lugar"
-                          rows={1}
-                          className="flex-1 min-w-0 text-[var(--text-base)] bg-transparent focus:outline-none resize-none overflow-hidden leading-snug"
-                          style={{ color: "var(--text-primary)" }}
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="task-location-url"
-                        className="block text-[var(--text-xs)] font-medium mb-1"
-                        style={{ color: "var(--text-tertiary)" }}
-                      >
-                        Enlace de Google Maps
-                      </label>
-                      <div
-                        className={cn(
-                          "flex items-center gap-2 rounded-[var(--radius-lg)] border px-3 py-2 min-h-10 focus-within:border-[var(--border-input-focus)] focus-within:ring-2 focus-within:ring-[var(--border-input-focus)]/15 transition-all",
-                          locationUrlInvalid && "border-[var(--text-error)]",
-                        )}
-                        style={{
-                          backgroundColor: "var(--bg-secondary)",
-                          borderColor: locationUrlInvalid
-                            ? "var(--text-error)"
-                            : "var(--border-input)",
-                        }}
-                      >
-                        <LinkIcon
-                          size={14}
-                          className="flex-shrink-0"
-                          style={{ color: "var(--text-tertiary)" }}
-                        />
-                        <input
-                          id="task-location-url"
-                          type="url"
-                          inputMode="url"
-                          autoCapitalize="off"
-                          autoCorrect="off"
-                          spellCheck={false}
-                          value={localLocationUrl}
-                          onChange={(e) =>
-                            handleLocationUrlChange(e.target.value)
-                          }
-                          onBlur={flushPending}
-                          placeholder="https://maps.app.goo.gl/…"
-                          aria-label="Enlace de Google Maps"
-                          aria-invalid={locationUrlInvalid || undefined}
-                          className="flex-1 min-w-0 text-[var(--text-base)] bg-transparent focus:outline-none"
-                          style={{ color: "var(--text-primary)" }}
-                        />
-                      </div>
-                      {locationUrlInvalid && (
-                        <p
-                          className="text-[var(--text-xs)] flex items-center gap-1 mt-1"
-                          style={{ color: "var(--text-error)" }}
-                        >
-                          <AlertCircle size={12} /> Pega un enlace válido de
-                          Google Maps (maps.app.goo.gl, google.com/maps…)
-                        </p>
-                      )}
-                    </div>
-                  </>
-                )}
-
-                {resolvedLocation && (
-                  <div className="space-y-2.5">
-                    {resolvedLocation.address && (
-                      <div>
-                        <p
-                          className="text-[var(--text-xs)] font-medium mb-0.5"
-                          style={{ color: "var(--text-tertiary)" }}
-                        >
-                          Dirección o lugar
-                        </p>
-                        <div className="flex items-start justify-between gap-2">
-                          <p
-                            className="text-[var(--text-base)] leading-relaxed break-words whitespace-pre-wrap min-w-0"
-                            style={{ color: "var(--text-primary)" }}
-                          >
-                            {resolvedLocation.address}
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              copyToClipboard(
-                                resolvedLocation.address,
-                                showToast,
-                              )
-                            }
-                            title="Copiar dirección"
-                            className="flex-shrink-0 p-1.5 -mr-1 rounded-md transition-colors hover:bg-[var(--bg-hover)]"
-                            style={{ color: "var(--text-tertiary)" }}
-                          >
-                            <Copy size={14} />
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    {resolvedLocation.hasExplicitUrl && (
-                      <div>
-                        <p
-                          className="text-[var(--text-xs)] font-medium mb-0.5"
-                          style={{ color: "var(--text-tertiary)" }}
-                        >
-                          Enlace de Google Maps
-                        </p>
-                        <a
-                          href={resolvedLocation.explicitUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="block text-[var(--text-sm)] font-medium break-all underline underline-offset-2 leading-snug"
-                          style={{ color: "#1d4ed8" }}
-                        >
-                          {resolvedLocation.explicitUrl}
-                        </a>
-                        <a
-                          href={resolvedLocation.explicitUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1 mt-1 min-h-10 sm:min-h-0 text-[var(--text-xs)] font-medium transition-colors hover:underline"
-                          style={{ color: "var(--text-info)" }}
-                        >
-                          Abrir ubicación en Google Maps
-                          <ExternalLink size={12} className="flex-shrink-0" />
-                        </a>
-                      </div>
-                    )}
-                    {!resolvedLocation.hasExplicitUrl &&
-                      resolvedLocation.address && (
-                        <a
-                          href={resolvedLocation.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1.5 min-h-10 sm:min-h-0 py-1 text-[var(--text-sm)] font-semibold underline underline-offset-2"
-                          style={{ color: "#1d4ed8" }}
-                        >
-                          <ExternalLink size={14} className="flex-shrink-0" />
-                          Buscar en Google Maps
-                        </a>
-                      )}
-                  </div>
-                )}
-              </div>
-            </Section>
-          )}
-
-          {/* Reminder */}
-          {(canEdit || (task.reminders && task.reminders.length > 0)) && (
-            <Section
-              icon={<Bell size={16} style={{ color: "var(--text-warning)" }} />}
-              label="Recordatorio"
-            >
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <div
-                    className="flex-1 rounded-[var(--radius-lg)] border px-3 py-2"
-                    style={{
-                      backgroundColor: "var(--bg-secondary)",
-                      borderColor: "var(--border-input)",
-                    }}
-                  >
-                    <span
-                      style={{
-                        color: validReminder
-                          ? "var(--text-primary)"
-                          : "var(--text-tertiary)",
-                      }}
-                    >
-                      {validReminder
-                        ? formatReminderLabel(validReminder.at)
-                        : "Sin recordatorio"}
-                    </span>
-                  </div>
-                  {canEdit && validReminder && (
-                    <IconButton
-                      icon={<X size={14} />}
-                      title="Eliminar recordatorio"
-                      onClick={handleClearReminder}
-                      color="var(--text-error)"
-                    />
-                  )}
-                </div>
-                {canEdit && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {reminderQuickOptions().map((opt) => (
-                      <button
-                        key={opt.label}
-                        onClick={() => handleQuickReminder(opt.value)}
-                        className="px-3 py-1.5 rounded-[var(--radius-md)] text-[var(--text-xs)] font-medium transition-colors hover:opacity-90"
-                        style={{
-                          backgroundColor: "var(--bg-secondary)",
-                          color: "var(--text-secondary)",
-                        }}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                    <button
-                      onClick={() => setReminderPickerOpen(true)}
-                      className="px-3 py-1.5 rounded-[var(--radius-md)] text-[var(--text-xs)] font-medium transition-colors hover:opacity-90"
-                      style={{
-                        backgroundColor: "var(--bg-secondary)",
-                        color: "var(--text-link)",
-                      }}
-                    >
-                      Personalizado
-                    </button>
-                  </div>
-                )}
-              </div>
-            </Section>
-          )}
-
-          {/* Date */}
-          <Section
-            icon={
-              <CalendarDays
-                size={16}
-                style={{ color: "var(--text-tertiary)" }}
-              />
-            }
-            label="Fecha"
-          >
-            <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <div
-                  className="flex-1 flex items-center gap-2 rounded-[var(--radius-lg)] border px-3 py-2"
-                  style={{
-                    backgroundColor: "var(--bg-secondary)",
-                    borderColor: "var(--border-input)",
-                  }}
-                >
-                  <span style={{ color: "var(--text-primary)" }}>
-                    {formatDateLabel(task.dueDate)}
-                  </span>
-                  {task.dueDate && (
-                    <input
-                      type="time"
-                      value={task.dueTime || ""}
-                      onChange={(e) => handleTimeChange(e.target.value)}
-                      onBlur={flushPending}
-                      className="text-[var(--text-sm)] bg-transparent border-l focus:outline-none px-2"
-                      style={{
-                        borderColor: "var(--border-color)",
-                        color: "var(--text-secondary)",
-                      }}
-                    />
-                  )}
-                </div>
-                {canEdit && task.dueDate && (
-                  <IconButton
-                    icon={<X size={14} />}
-                    title="Eliminar fecha"
-                    onClick={() => handleQuickDate(null)}
-                    color="var(--text-error)"
-                  />
-                )}
-              </div>
-              {canEdit && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    onClick={() => handleQuickDate(toISODate(new Date()))}
-                    className="px-3 py-1.5 rounded-[var(--radius-md)] text-[var(--text-xs)] font-medium transition-colors hover:opacity-90"
-                    style={{
-                      backgroundColor: "var(--bg-secondary)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    Hoy
-                  </button>
-                  <button
-                    onClick={() => {
-                      const d = new Date();
-                      d.setDate(d.getDate() + 1);
-                      handleQuickDate(toISODate(d));
-                    }}
-                    className="px-3 py-1.5 rounded-[var(--radius-md)] text-[var(--text-xs)] font-medium transition-colors hover:opacity-90"
-                    style={{
-                      backgroundColor: "var(--bg-secondary)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    Mañana
-                  </button>
-                  <button
-                    onClick={() => {
-                      const d = new Date();
-                      d.setDate(d.getDate() + 7);
-                      handleQuickDate(toISODate(d));
-                    }}
-                    className="px-3 py-1.5 rounded-[var(--radius-md)] text-[var(--text-xs)] font-medium transition-colors hover:opacity-90"
-                    style={{
-                      backgroundColor: "var(--bg-secondary)",
-                      color: "var(--text-secondary)",
-                    }}
-                  >
-                    Próxima semana
-                  </button>
-                  <button
-                    onClick={() => setDatePickerOpen(true)}
-                    className="px-3 py-1.5 rounded-[var(--radius-md)] text-[var(--text-xs)] font-medium transition-colors hover:opacity-90"
-                    style={{
-                      backgroundColor: "var(--bg-secondary)",
-                      color: "var(--text-link)",
-                    }}
-                  >
-                    Personalizado
-                  </button>
-                </div>
-              )}
-            </div>
-          </Section>
-
-          {/* Assigned */}
-          <Section
-            icon={<User size={16} style={{ color: "var(--text-tertiary)" }} />}
-            label="Asignado"
-          >
-            <div className="relative">
-              {canEdit ? (
-                <button
-                  onClick={() => setAssignOpen((v) => !v)}
-                  className="flex items-center gap-2 px-3 py-2 rounded-[var(--radius-lg)] border text-[var(--text-base)] transition-colors hover:bg-[var(--bg-secondary)]"
-                  style={{
-                    backgroundColor: "var(--bg-secondary)",
-                    borderColor: "var(--border-input)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  {assignedName ? (
-                    <>
-                      <span
-                        className="w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold"
-                        style={{
-                          backgroundColor: "var(--text-link)",
-                          color: "var(--text-inverse)",
-                        }}
-                      >
-                        {assignedName
-                          .split(" ")
-                          .map((n) => n[0])
-                          .slice(0, 2)
-                          .join("")
-                          .toUpperCase()}
-                      </span>
-                      {assignedName}
-                    </>
-                  ) : (
-                    <span style={{ color: "var(--text-tertiary)" }}>
-                      Sin asignar
-                    </span>
-                  )}
-                  <ChevronDown
-                    size={14}
-                    style={{ color: "var(--text-tertiary)" }}
-                  />
-                </button>
-              ) : assignedName ? (
-                <div className="flex items-center gap-2 text-[var(--text-base)]">
-                  <span
-                    className="w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold"
-                    style={{
-                      backgroundColor: "var(--text-link)",
-                      color: "var(--text-inverse)",
-                    }}
-                  >
-                    {assignedName
-                      .split(" ")
-                      .map((n) => n[0])
-                      .slice(0, 2)
-                      .join("")
-                      .toUpperCase()}
-                  </span>
-                  {assignedName}
-                </div>
-              ) : (
-                <span style={{ color: "var(--text-tertiary)" }}>
-                  Sin asignar
+              <CalendarDays size={15} className="flex-shrink-0" style={{ color: "var(--text-tertiary)" }} />
+              <span className="truncate">{formatDateLabel(task.dueDate)}</span>
+            </button>
+          ) : (
+            <div className="tl-field flex-1" style={{ color: isOverdue ? "var(--text-error)" : "var(--text-primary)" }}>
+              <CalendarDays size={15} className="flex-shrink-0" style={{ color: "var(--text-tertiary)" }} />
+              <span className="truncate">{formatDateLabel(task.dueDate)}</span>
+              {task.dueTime && (
+                <span className="ml-auto text-[13px]" style={{ color: "var(--text-secondary)" }}>
+                  {formatTimeLabel(task.dueTime)}
                 </span>
               )}
-              <AnimatePresence>
-                {assignOpen && canEdit && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -4, scale: 0.97 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: -4, scale: 0.97 }}
-                    transition={{ duration: 0.12 }}
-                    className="absolute left-0 top-full mt-1 z-50 rounded-[var(--radius-lg)] shadow-[var(--shadow-dropdown)] overflow-hidden min-w-[180px] max-w-[calc(100vw-2rem)] overflow-y-auto max-h-64"
-                    style={{
-                      backgroundColor: "var(--bg-card)",
-                      border: "1px solid var(--border-color)",
-                    }}
+            </div>
+          )}
+          {canEdit && task.dueDate && (
+            <label className="tl-field flex-shrink-0 !px-2.5 !gap-1.5" style={{ width: 136 }} title="Hora">
+              <Clock size={14} className="flex-shrink-0" style={{ color: "var(--text-tertiary)" }} />
+              <input
+                type="time"
+                value={task.dueTime || ""}
+                onChange={(e) => handleTimeChange(e.target.value)}
+                onBlur={flushPending}
+                aria-label="Hora límite"
+                className="text-[13px] w-full min-w-0"
+              />
+            </label>
+          )}
+        </div>
+        {canEdit && (
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" className="tl-chip" onClick={() => handleQuickDate(todayISO)} data-active={task.dueDate === todayISO}>
+              Hoy
+            </button>
+            <button
+              type="button"
+              className="tl-chip"
+              onClick={() => {
+                const d = new Date();
+                d.setDate(d.getDate() + 1);
+                handleQuickDate(toISODate(d));
+              }}
+            >
+              Mañana
+            </button>
+            <button
+              type="button"
+              className="tl-chip"
+              onClick={() => {
+                const d = new Date();
+                d.setDate(d.getDate() + 7);
+                handleQuickDate(toISODate(d));
+              }}
+            >
+              Próxima semana
+            </button>
+          </div>
+        )}
+      </div>
+    </PropRow>
+  );
+
+  const reminderBlock = (canEdit || validReminder) && (
+    <PropRow
+      icon={<Bell size={13} />}
+      label="Recordatorio"
+      action={
+        canEdit && validReminder ? (
+          <IconButton icon={<X size={14} />} title="Quitar recordatorio" onClick={handleClearReminder} danger />
+        ) : undefined
+      }
+    >
+      <div className="space-y-2">
+        {canEdit ? (
+          <button
+            type="button"
+            onClick={() => setReminderPickerOpen(true)}
+            className="tl-field"
+            style={{ color: validReminder ? "var(--text-primary)" : "var(--text-tertiary)" }}
+          >
+            <Bell size={15} className="flex-shrink-0" style={{ color: validReminder ? "var(--text-warning)" : "var(--text-tertiary)" }} />
+            <span className="truncate">
+              {validReminder ? formatReminderLabel(validReminder.at) : "Sin recordatorio"}
+            </span>
+          </button>
+        ) : (
+          <div className="tl-field">
+            <Bell size={15} className="flex-shrink-0" style={{ color: "var(--text-warning)" }} />
+            <span className="truncate">{validReminder && formatReminderLabel(validReminder.at)}</span>
+          </div>
+        )}
+        {canEdit && (
+          <div className="flex flex-wrap gap-1.5">
+            {reminderQuickOptions()
+              .filter((o) => ["En 1 hora", "Esta noche (8 PM)", "Mañana", "Próxima semana"].includes(o.label))
+              .map((opt) => (
+                <button key={opt.label} type="button" className="tl-chip" onClick={() => handleQuickReminder(opt.value)}>
+                  {opt.label === "Esta noche (8 PM)" ? "Esta noche" : opt.label}
+                </button>
+              ))}
+            <button type="button" className="tl-chip tl-chip-accent" onClick={() => setReminderPickerOpen(true)}>
+              Personalizado
+            </button>
+          </div>
+        )}
+      </div>
+    </PropRow>
+  );
+
+  const assignedBlock = (
+    <PropRow icon={<User size={13} />} label="Responsable">
+      <div className="relative">
+        {canEdit ? (
+          <button
+            type="button"
+            onClick={() => setAssignOpen((v) => !v)}
+            aria-haspopup="listbox"
+            aria-expanded={assignOpen}
+            className="tl-field"
+          >
+            {assignedName ? (
+              <>
+                {getProfile(localAssignedTo!).photoURL ? (
+                  <img src={getProfile(localAssignedTo!).photoURL} alt="" className="w-6 h-6 rounded-full object-cover flex-shrink-0" />
+                ) : (
+                  <span
+                    className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold flex-shrink-0"
+                    style={{ backgroundColor: "var(--accent)", color: "var(--accent-contrast)" }}
                   >
-                    {assignOptions.map((opt) => (
-                      <button
-                        key={opt.userId || "none"}
-                        onClick={() => handleAssignedChange(opt.userId || null)}
-                        className="w-full flex items-center gap-2 px-3 py-2 text-[var(--text-sm)] transition-colors hover:bg-[var(--bg-secondary)]"
-                        style={{ color: "var(--text-primary)" }}
+                    {initialsOf(assignedName)}
+                  </span>
+                )}
+                <span className="truncate">{assignedName}</span>
+              </>
+            ) : (
+              <>
+                <span
+                  className="w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 border border-dashed"
+                  style={{ borderColor: "var(--border-input)", color: "var(--text-tertiary)" }}
+                >
+                  <User size={12} />
+                </span>
+                <span style={{ color: "var(--text-tertiary)" }}>Sin asignar</span>
+              </>
+            )}
+            <ChevronDown size={15} className="ml-auto flex-shrink-0" style={{ color: "var(--text-tertiary)" }} />
+          </button>
+        ) : (
+          <div className="tl-field">
+            {assignedName ? (
+              <>
+                <span
+                  className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold flex-shrink-0"
+                  style={{ backgroundColor: "var(--accent)", color: "var(--accent-contrast)" }}
+                >
+                  {initialsOf(assignedName)}
+                </span>
+                <span className="truncate">{assignedName}</span>
+              </>
+            ) : (
+              <span style={{ color: "var(--text-tertiary)" }}>Sin asignar</span>
+            )}
+          </div>
+        )}
+        <AnimatePresence>
+          {assignOpen && canEdit && (
+            <>
+              <button
+                type="button"
+                aria-label="Cerrar selector"
+                className="fixed inset-0 z-40 cursor-default"
+                onClick={() => setAssignOpen(false)}
+              />
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.12 }}
+                role="listbox"
+                className="tl-menu absolute left-0 right-0 top-full mt-1 z-50 overflow-y-auto max-h-64"
+              >
+                {assignOptions.map((opt) => (
+                  <button
+                    key={opt.userId || "none"}
+                    type="button"
+                    role="option"
+                    aria-selected={localAssignedTo === (opt.userId || null)}
+                    onClick={() => handleAssignedChange(opt.userId || null)}
+                    className="tl-menu-item"
+                  >
+                    {opt.userId ? (
+                      opt.photoURL ? (
+                        <img src={opt.photoURL} alt="" className="w-6 h-6 rounded-full object-cover flex-shrink-0" />
+                      ) : (
+                        <span
+                          className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold flex-shrink-0"
+                          style={{ backgroundColor: "var(--accent)", color: "var(--accent-contrast)" }}
+                        >
+                          {initialsOf(opt.name)}
+                        </span>
+                      )
+                    ) : (
+                      <span
+                        className="w-6 h-6 rounded-full flex items-center justify-center flex-shrink-0 border border-dashed"
+                        style={{ borderColor: "var(--border-input)", color: "var(--text-tertiary)" }}
                       >
-                        {opt.userId &&
-                          (opt.photoURL ? (
-                            <img
-                              src={opt.photoURL}
-                              alt={opt.name}
-                              className="w-5 h-5 rounded-full object-cover flex-shrink-0"
-                            />
-                          ) : (
-                            <span
-                              className="w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold flex-shrink-0"
-                              style={{
-                                backgroundColor: "var(--text-link)",
-                                color: "var(--text-inverse)",
-                              }}
-                            >
-                              {opt.name
-                                .split(" ")
-                                .map((n) => n[0])
-                                .slice(0, 2)
-                                .join("")
-                                .toUpperCase()}
-                            </span>
-                          ))}
-                        <span className="truncate">{opt.name}</span>
-                        {localAssignedTo === opt.userId && (
-                          <Check
-                            size={12}
-                            className="ml-auto"
-                            style={{ color: "var(--text-link)" }}
-                          />
-                        )}
-                      </button>
-                    ))}
-                  </motion.div>
+                        <User size={12} />
+                      </span>
+                    )}
+                    <span className="truncate">{opt.name}</span>
+                    {(localAssignedTo || "") === opt.userId && (
+                      <Check size={14} className="ml-auto flex-shrink-0" style={{ color: "var(--accent)" }} />
+                    )}
+                  </button>
+                ))}
+              </motion.div>
+            </>
+          )}
+        </AnimatePresence>
+      </div>
+    </PropRow>
+  );
+
+  const locationBlock = (canEdit || resolvedLocation) && (
+    <PropRow
+      icon={<MapPin size={13} />}
+      label="Ubicación"
+      action={
+        canEdit && (localLocation.trim() || localLocationUrl.trim()) ? (
+          <IconButton icon={<X size={14} />} title="Quitar ubicación" onClick={handleClearLocation} danger />
+        ) : undefined
+      }
+    >
+      <div className="space-y-2">
+        {canEdit && (
+          <>
+            <label className="tl-field !items-start py-2.5" htmlFor="task-location-address">
+              <MapPin size={15} className="flex-shrink-0 mt-0.5" style={{ color: "var(--text-tertiary)" }} />
+              <textarea
+                id="task-location-address"
+                ref={locationAreaRef}
+                value={localLocation}
+                onChange={(e) => handleLocationChange(e.target.value)}
+                onBlur={flushPending}
+                placeholder="Dirección o lugar"
+                aria-label="Dirección o nombre del lugar"
+                rows={1}
+                className="text-[14px] resize-none overflow-hidden leading-snug"
+              />
+            </label>
+            <label
+              className="tl-field"
+              htmlFor="task-location-url"
+              aria-invalid={locationUrlInvalid || undefined}
+            >
+              <LinkIcon size={15} className="flex-shrink-0" style={{ color: "var(--text-tertiary)" }} />
+              <input
+                id="task-location-url"
+                type="url"
+                inputMode="url"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                value={localLocationUrl}
+                onChange={(e) => handleLocationUrlChange(e.target.value)}
+                onBlur={flushPending}
+                placeholder="Enlace de Google Maps"
+                aria-label="Enlace de Google Maps"
+                aria-invalid={locationUrlInvalid || undefined}
+                className="text-[14px]"
+              />
+            </label>
+            {locationUrlInvalid && (
+              <p className="text-[12px] flex items-start gap-1.5" style={{ color: "var(--text-error)" }}>
+                <AlertCircle size={13} className="flex-shrink-0 mt-px" />
+                Pega un enlace válido de Google Maps (maps.app.goo.gl, google.com/maps…)
+              </p>
+            )}
+          </>
+        )}
+
+        {!canEdit && resolvedLocation?.address && (
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-[14px] leading-relaxed break-words whitespace-pre-wrap min-w-0" style={{ color: "var(--text-primary)" }}>
+              {resolvedLocation.address}
+            </p>
+            <IconButton icon={<Copy size={14} />} title="Copiar dirección" onClick={() => copyToClipboard(resolvedLocation.address, showToast)} />
+          </div>
+        )}
+
+        {resolvedLocation && (
+          <a
+            href={resolvedLocation.hasExplicitUrl ? resolvedLocation.explicitUrl : resolvedLocation.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="tl-btn tl-btn-secondary w-full !justify-start !font-medium"
+            title={resolvedLocation.hasExplicitUrl ? resolvedLocation.explicitUrl : undefined}
+          >
+            <ExternalLink size={14} className="flex-shrink-0" style={{ color: "var(--accent)" }} />
+            <span className="truncate">
+              {resolvedLocation.hasExplicitUrl ? "Abrir en Google Maps" : "Buscar en Google Maps"}
+            </span>
+          </a>
+        )}
+      </div>
+    </PropRow>
+  );
+
+  const phonesBlock = (canEdit || task.phoneNumbers?.some((p) => p.trim())) && (
+    <PropRow
+      icon={<Phone size={13} />}
+      label="Teléfono"
+      action={
+        canEdit ? (
+          <button type="button" onClick={handleAddPhone} className="tl-chip !h-7 !px-2 !border-transparent tl-chip-accent">
+            <Plus size={13} /> Añadir
+          </button>
+        ) : undefined
+      }
+    >
+      <div className="space-y-2">
+        {(canEdit ? localPhones : (task.phoneNumbers || []).filter((p) => p.trim())).map((phone, i) => (
+          <div key={i} className="tl-field !pr-1">
+            {canEdit ? (
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => handlePhoneChange(i, e.target.value)}
+                onBlur={flushPending}
+                placeholder="809-555-5555"
+                aria-label={`Teléfono ${i + 1}`}
+                className="text-[14px]"
+              />
+            ) : (
+              <span className="flex-1 min-w-0 truncate">{phone}</span>
+            )}
+            {phone.trim() && (
+              <div className="flex items-center flex-shrink-0">
+                <IconButton icon={<Copy size={14} />} title="Copiar" onClick={() => copyToClipboard(phone.trim(), showToast)} />
+                <IconButton icon={<Phone size={14} />} title="Llamar" href={`tel:${phone.trim().replace(/\s/g, "")}`} />
+                <IconButton
+                  icon={<MessageCircle size={14} />}
+                  title="WhatsApp"
+                  href={`https://wa.me/${formatPhoneForWhatsApp(phone.trim())}`}
+                />
+              </div>
+            )}
+            {canEdit && localPhones.length > 1 && (
+              <IconButton icon={<X size={14} />} title="Eliminar teléfono" onClick={() => handleRemovePhone(i)} danger />
+            )}
+          </div>
+        ))}
+      </div>
+    </PropRow>
+  );
+
+  const propertyBlocks = (
+    <>
+      {priorityBlock}
+      {assignedBlock}
+      {dateBlock}
+      {reminderBlock}
+      {locationBlock}
+      {phonesBlock}
+    </>
+  );
+
+  // ─── MAIN BLOCKS ───────────────────────────────────────────────
+  const titleBlock = canEdit ? (
+    <AutoResizeTextarea
+      value={localTitle}
+      onChange={handleTitleChange}
+      onBlur={flushPending}
+      placeholder="Título de la tarea"
+      aria-label="Título de la tarea"
+      minRows={1}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          (e.target as HTMLTextAreaElement).blur();
+        }
+      }}
+      className={cn(
+        "w-full -mx-2 px-2 py-1 rounded-lg bg-transparent text-[22px] sm:text-[24px] font-semibold leading-tight tracking-[-0.01em] transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-input)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]",
+        isCompleted && "line-through decoration-2 decoration-[var(--text-tertiary)]",
+      )}
+      style={{ color: "var(--text-primary)", width: "calc(100% + 1rem)" }}
+    />
+  ) : (
+    <h2
+      className={cn(
+        "text-[22px] sm:text-[24px] font-semibold leading-tight tracking-[-0.01em] break-words",
+        isCompleted && "line-through decoration-2 decoration-[var(--text-tertiary)]",
+      )}
+      style={{ color: "var(--text-primary)" }}
+    >
+      {task.title}
+    </h2>
+  );
+
+  const descriptionBlock = (canEdit || task.description) && (
+    <Block icon={<FileText size={15} />} label="Descripción">
+      {canEdit ? (
+        <div className="tl-field !items-start !p-0">
+          <AutoResizeTextarea
+            value={localDescription}
+            onChange={handleDescriptionChange}
+            onBlur={flushPending}
+            placeholder="Añade detalles, pasos o notas…"
+            aria-label="Descripción"
+            className="text-[14px] px-3 py-2.5 w-full leading-relaxed bg-transparent focus:outline-none"
+            minRows={3}
+          />
+        </div>
+      ) : (
+        <p className="text-[14px] leading-relaxed whitespace-pre-wrap break-words" style={{ color: "var(--text-secondary)" }}>
+          {task.description}
+        </p>
+      )}
+    </Block>
+  );
+
+  const attachmentsBlock = (canEdit || attachments.length > 0) && (
+    <Block icon={<Paperclip size={15} />} label="Archivos adjuntos" count={attachments.length}>
+      <div className="space-y-3">
+        {canEdit && <FilePickerButtons onFiles={addPendingFiles} busy={isUploading} heightClassName="h-11" />}
+
+        {canEdit && pendingFiles.length > 0 && (
+          <div className="tl-card p-3 space-y-3" style={{ backgroundColor: "var(--bg-secondary)", boxShadow: "none" }}>
+            <PendingFilesGrid
+              items={pendingFiles}
+              onRemove={isUploading ? undefined : removePendingFile}
+              onRetry={isUploading ? undefined : () => void uploadPendingFiles()}
+              disabled={isUploading}
+              columnsClassName="grid-cols-3 sm:grid-cols-4"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button type="button" onClick={clearPendingFiles} disabled={isUploading} className="tl-btn tl-btn-ghost">
+                Cancelar
+              </button>
+              <button type="button" onClick={() => void uploadPendingFiles()} disabled={isUploading} className="tl-btn tl-btn-primary">
+                {isUploading && <Loader2 size={14} className="animate-spin" />}
+                {isUploading
+                  ? "Subiendo…"
+                  : pendingFiles.some((f) => f.status === "error")
+                    ? "Reintentar"
+                    : `Guardar ${pendingFiles.length} ${pendingFiles.length === 1 ? "archivo" : "archivos"}`}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <UploadErrorDialog
+          isOpen={uploadFailures.length > 0}
+          failures={uploadFailures}
+          retrying={isUploading}
+          onClose={() => setUploadFailures([])}
+          onRetry={() => void uploadPendingFiles()}
+        />
+
+        {images.length > 0 && (
+          <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+            {images.map((img) => (
+              <div
+                key={img.id}
+                className="relative aspect-square rounded-xl overflow-hidden group"
+                style={{ backgroundColor: "var(--bg-secondary)", border: "1px solid var(--border-color)" }}
+              >
+                <button type="button" className="block w-full h-full cursor-zoom-in" onClick={() => openViewer(img.id)} aria-label={`Ver ${img.name}`}>
+                  <img src={img.thumbUrl || img.url} alt={img.name} loading="lazy" className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.03]" />
+                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteAttachment(img)}
+                    aria-label={`Eliminar ${img.name}`}
+                    className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center transition-opacity bg-black/60 text-white hover:bg-black/80 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus:opacity-100"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {videos.length > 0 && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {videos.map((vid) => (
+              <div
+                key={vid.id}
+                className="relative rounded-xl overflow-hidden"
+                style={{ backgroundColor: "#000", border: "1px solid var(--border-color)" }}
+              >
+                <video src={vid.url} poster={vid.thumbUrl} controls playsInline preload="metadata" className="w-full max-h-56" style={{ objectFit: "contain" }} />
+                <button
+                  type="button"
+                  onClick={() => openViewer(vid.id)}
+                  className="absolute top-2 left-2 h-7 px-2.5 rounded-full text-[12px] font-medium bg-black/60 text-white hover:bg-black/80"
+                >
+                  Ampliar
+                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteAttachment(vid)}
+                    aria-label={`Eliminar ${vid.name}`}
+                    className="absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center bg-black/60 text-white hover:bg-black/80"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {files.length > 0 && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {files.map((file) => (
+              <div key={file.id} className="tl-field !min-h-[52px] !pr-1">
+                <span className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0" style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}>
+                  <FileText size={15} />
+                </span>
+                <div className="flex-1 min-w-0">
+                  <p className="text-[13px] font-medium truncate" style={{ color: "var(--text-primary)" }} title={file.name}>
+                    {file.name}
+                  </p>
+                  <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+                    {formatFileSize(file.size)}
+                  </p>
+                </div>
+                <IconButton icon={<ExternalLink size={14} />} title="Abrir" href={file.url} />
+                <a href={file.url} download={file.name} className="tl-icon-btn tl-icon-btn-sm" title="Descargar" aria-label="Descargar">
+                  <Download size={14} />
+                </a>
+                {canEdit && <IconButton icon={<X size={14} />} title="Eliminar" onClick={() => handleDeleteAttachment(file)} danger />}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {canEdit && attachments.length > 0 && (
+          <label htmlFor="showPreviewInCard" className="flex items-center gap-2 cursor-pointer select-none w-fit">
+            <input
+              type="checkbox"
+              id="showPreviewInCard"
+              checked={task.showPreviewInCard !== false}
+              onChange={async (e) => {
+                if (!user || !task) return;
+                const checked = e.target.checked;
+                try {
+                  await updateTask(task.id, { showPreviewInCard: checked }, user.id, user.name);
+                  showToast(checked ? "Vista previa activada" : "Vista previa desactivada");
+                } catch (error) {
+                  console.error("[showPreviewInCard] Failed:", error);
+                  showToast("Error al actualizar preferencia");
+                }
+              }}
+              className="w-4 h-4 rounded"
+              style={{ accentColor: "var(--accent)" }}
+            />
+            <span className="text-[12px]" style={{ color: "var(--text-secondary)" }}>
+              Mostrar vista previa en la tarjeta
+            </span>
+          </label>
+        )}
+
+        {attachments.length === 0 && !isUploading && !canEdit && (
+          <p className="text-[13px]" style={{ color: "var(--text-tertiary)" }}>
+            Sin archivos adjuntos
+          </p>
+        )}
+      </div>
+    </Block>
+  );
+
+  const historyList = (
+    <div>
+      {history.length === 0 ? (
+        <p className="text-[13px] py-2" style={{ color: "var(--text-tertiary)" }}>
+          Todavía no hay actividad registrada.
+        </p>
+      ) : (
+        <ol className="relative space-y-4 before:absolute before:left-[11px] before:top-2 before:bottom-2 before:w-px before:bg-[var(--border-color)]">
+          {history.slice(0, historyLimit).map((entry, i) => {
+            const name = entry.performedByName || resolveName(entry.performedBy);
+            const { label, showDiff } = formatHistoryAction(entry.action);
+            return (
+              <li key={entry.id || i} className="relative pl-8">
+                <span
+                  className="absolute left-0 top-0 w-[23px] h-[23px] rounded-full flex items-center justify-center"
+                  style={{ backgroundColor: "var(--bg-card)", border: "1px solid var(--border-color)" }}
+                >
+                  <History size={11} style={{ color: "var(--text-tertiary)" }} />
+                </span>
+                <p className="text-[13px] leading-snug" style={{ color: "var(--text-secondary)" }}>
+                  <span className="font-semibold" style={{ color: "var(--text-primary)" }}>{name}</span> {label}
+                </p>
+                <p className="text-[11px] mt-0.5" style={{ color: "var(--text-tertiary)" }}>
+                  {formatDateTime(entry.performedAt || (entry as unknown as { createdAt?: string }).createdAt)}
+                </p>
+                {showDiff && (
+                  <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
+                    <div className="rounded-lg px-3 py-2 text-[12px]" style={{ backgroundColor: "var(--bg-secondary)", color: "var(--text-secondary)" }}>
+                      <span className="tl-label !text-[10px]">Antes</span>
+                      <p className="mt-0.5 break-words line-through decoration-[var(--text-muted)]">
+                        {formatHistoryValue(entry.action, entry.previousValue)}
+                      </p>
+                    </div>
+                    <div className="rounded-lg px-3 py-2 text-[12px]" style={{ backgroundColor: "var(--accent-soft)", color: "var(--text-primary)" }}>
+                      <span className="tl-label !text-[10px]" style={{ color: "var(--accent)" }}>Ahora</span>
+                      <p className="mt-0.5 break-words">{formatHistoryValue(entry.action, entry.newValue)}</p>
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <div className="flex items-center justify-between gap-2 mt-4">
+        {historyLimit < history.length ? (
+          <button type="button" onClick={() => setHistoryLimit((l) => l + 5)} className="tl-btn tl-btn-secondary">
+            Ver más
+          </button>
+        ) : (
+          <span />
+        )}
+        <Link href="/history" className="text-[12px] font-medium hover:underline" style={{ color: "var(--text-link)" }}>
+          Ver todo el historial
+        </Link>
+      </div>
+    </div>
+  );
+
+  const activityBlock = (
+    <section className="min-w-0">
+      <div className="tl-tabs mb-4" role="tablist" aria-label="Actividad de la tarea">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activityTab === "comments"}
+          onClick={() => setActivityTab("comments")}
+          className="tl-tab"
+        >
+          <MessageSquare size={14} /> Comentarios
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activityTab === "history"}
+          onClick={() => setActivityTab("history")}
+          className="tl-tab"
+        >
+          <History size={14} /> Historial
+          {history.length > 0 && <span className="tl-tab-count">{history.length}</span>}
+        </button>
+      </div>
+      {activityTab === "comments" ? (
+        <TaskComments taskId={task.id} listId={task.listId} memberNames={memberNames} />
+      ) : (
+        historyList
+      )}
+    </section>
+  );
+
+  // ─── PANEL CONTENT ─────────────────────────────────────────────
+  const panelContent = (
+    <div className="relative flex flex-col h-full min-h-0" style={{ backgroundColor: "var(--bg-card)" }}>
+      {/* Header */}
+      <header
+        className="flex-shrink-0 flex items-center gap-2 pl-4 pr-2 sm:pl-6 sm:pr-3 h-14 border-b"
+        style={{ borderColor: "var(--border-color)" }}
+      >
+        <span className="tl-badge" style={{ backgroundColor: status.bg, color: status.color }}>
+          {isCompleted ? <Check size={12} strokeWidth={3} /> : <span className="tl-dot" style={{ backgroundColor: status.color }} />}
+          {status.label}
+        </span>
+        {activePriority && (
+          <span className="tl-badge hidden min-[380px]:inline-flex" style={{ backgroundColor: "var(--bg-secondary)", color: "var(--text-secondary)" }}>
+            <span className="tl-dot" style={{ backgroundColor: activePriority.color }} />
+            {activePriority.label}
+          </span>
+        )}
+        <div className="ml-auto flex items-center gap-0.5">
+          <button type="button" onClick={handleCopyTask} title="Copiar para compartir" aria-label="Copiar para compartir" className="tl-icon-btn">
+            <Copy size={17} />
+          </button>
+          {(canArchive || canDelete) && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setMenuOpen((v) => !v)}
+                title="Más acciones"
+                aria-label="Más acciones"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                className="tl-icon-btn"
+                data-active={menuOpen}
+              >
+                <MoreHorizontal size={18} />
+              </button>
+              <AnimatePresence>
+                {menuOpen && (
+                  <>
+                    <button type="button" aria-label="Cerrar menú" className="fixed inset-0 z-40 cursor-default" onClick={() => setMenuOpen(false)} />
+                    <motion.div
+                      initial={{ opacity: 0, y: -4, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -4, scale: 0.98 }}
+                      transition={{ duration: 0.12 }}
+                      role="menu"
+                      className="tl-menu absolute right-0 top-full mt-1.5 z-50 origin-top-right"
+                    >
+                      {canArchive && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="tl-menu-item"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            handleArchive();
+                          }}
+                        >
+                          <Archive size={15} style={{ color: "var(--text-tertiary)" }} /> Archivar tarea
+                        </button>
+                      )}
+                      {canDelete && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="tl-menu-item tl-menu-item-danger"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            setShowDeleteConfirm(true);
+                          }}
+                        >
+                          <Trash2 size={15} /> Eliminar tarea
+                        </button>
+                      )}
+                    </motion.div>
+                  </>
                 )}
               </AnimatePresence>
             </div>
-          </Section>
-
-          {/* Attachments */}
-          {(canEdit || attachments.length > 0) && (
-            <Section
-              icon={
-                <Paperclip
-                  size={16}
-                  style={{ color: "var(--text-tertiary)" }}
-                />
-              }
-              label="Archivos"
-            >
-              <div className="space-y-4">
-                {/* Device-adapted picker + preview before saving */}
-                {canEdit && (
-                  <FilePickerButtons
-                    onFiles={addPendingFiles}
-                    busy={isUploading}
-                    heightClassName="h-12"
-                  />
-                )}
-
-                {canEdit && pendingFiles.length > 0 && (
-                  <div
-                    className="space-y-3 rounded-xl p-3"
-                    style={{
-                      backgroundColor: "var(--bg-secondary)",
-                      border: "1px solid var(--border-color)",
-                    }}
-                  >
-                    <PendingFilesGrid
-                      items={pendingFiles}
-                      onRemove={isUploading ? undefined : removePendingFile}
-                      onRetry={isUploading ? undefined : () => void uploadPendingFiles()}
-                      disabled={isUploading}
-                      columnsClassName="grid-cols-3 sm:grid-cols-4"
-                    />
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={clearPendingFiles}
-                        disabled={isUploading}
-                        className="h-9 px-3 rounded-lg text-sm font-medium transition-colors disabled:opacity-50"
-                        style={{ color: "var(--text-secondary)" }}
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void uploadPendingFiles()}
-                        disabled={isUploading}
-                        className="h-9 px-4 rounded-lg text-sm font-semibold text-white flex items-center gap-1.5 transition-opacity disabled:opacity-60"
-                        style={{ backgroundColor: "var(--accent-primary, #2563eb)" }}
-                      >
-                        {isUploading && <Loader2 size={14} className="animate-spin" />}
-                        {isUploading
-                          ? "Subiendo…"
-                          : pendingFiles.some((f) => f.status === "error")
-                            ? "Reintentar"
-                            : `Guardar ${pendingFiles.length} ${pendingFiles.length === 1 ? "archivo" : "archivos"}`}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Show preview in card toggle */}
-                {canEdit && attachments.length > 0 && (
-                  <label
-                    htmlFor="showPreviewInCard"
-                    className="flex items-center gap-2 cursor-pointer select-none"
-                  >
-                    <input
-                      type="checkbox"
-                      id="showPreviewInCard"
-                      checked={task.showPreviewInCard !== false}
-                      onChange={async (e) => {
-                        if (!user || !task) return;
-                        const checked = e.target.checked;
-                        try {
-                          await updateTask(
-                            task.id,
-                            { showPreviewInCard: checked },
-                            user.id,
-                            user.name,
-                          );
-                          showToast(
-                            checked
-                              ? "Vista previa activada"
-                              : "Vista previa desactivada",
-                          );
-                        } catch (error) {
-                          console.error("[showPreviewInCard] Failed:", error);
-                          showToast("Error al actualizar preferencia");
-                        }
-                      }}
-                      className="w-4 h-4 rounded"
-                      style={{ accentColor: "var(--text-link)" }}
-                    />
-                    <span
-                      className="text-xs"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      Mostrar vista previa en la tarjeta
-                    </span>
-                  </label>
-                )}
-
-                {/* Images */}
-                {images.length > 0 && (
-                  <div>
-                    <p
-                      className="text-[11px] font-semibold uppercase tracking-wide mb-2"
-                      style={{ color: "var(--text-tertiary)" }}
-                    >
-                      Imágenes
-                    </p>
-                    <div className="grid grid-cols-3 gap-2">
-                      {images.map((img) => (
-                        <div
-                          key={img.id}
-                          className="relative aspect-square rounded-lg overflow-hidden group"
-                          style={{
-                            backgroundColor: "var(--bg-secondary)",
-                            border: "1px solid var(--border-color)",
-                          }}
-                        >
-                          <img
-                            src={img.thumbUrl || img.url}
-                            alt={img.name}
-                            loading="lazy"
-                            className="w-full h-full object-cover cursor-zoom-in"
-                            onClick={() => openViewer(img.id)}
-                          />
-                          {canEdit && (
-                            <button
-                              onClick={() => handleDeleteAttachment(img)}
-                              className="absolute top-1 right-1 w-6 h-6 rounded-full flex items-center justify-center transition-opacity bg-black/60 text-white [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100"
-                            >
-                              <X size={12} />
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Videos */}
-                {videos.length > 0 && (
-                  <div>
-                    <p
-                      className="text-[11px] font-semibold uppercase tracking-wide mb-2"
-                      style={{ color: "var(--text-tertiary)" }}
-                    >
-                      Videos
-                    </p>
-                    <div className="space-y-2">
-                      {videos.map((vid) => (
-                        <div
-                          key={vid.id}
-                          className="relative rounded-lg overflow-hidden"
-                          style={{
-                            backgroundColor: "var(--bg-secondary)",
-                            border: "1px solid var(--border-color)",
-                          }}
-                        >
-                          <video
-                            src={vid.url}
-                            poster={vid.thumbUrl}
-                            controls
-                            playsInline
-                            preload="metadata"
-                            className="w-full max-h-64 bg-black"
-                            style={{ objectFit: "contain" }}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => openViewer(vid.id)}
-                            className="absolute top-2 left-2 h-8 px-2.5 rounded-full text-xs font-medium flex items-center gap-1"
-                            style={{ backgroundColor: "rgba(0,0,0,0.6)", color: "white" }}
-                          >
-                            Ampliar
-                          </button>
-                          {canEdit && (
-                            <button
-                              onClick={() => handleDeleteAttachment(vid)}
-                              className="absolute top-2 right-2 w-8 h-8 rounded-full flex items-center justify-center"
-                              style={{
-                                backgroundColor: "rgba(0,0,0,0.6)",
-                                color: "white",
-                              }}
-                            >
-                              <X size={16} />
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Files */}
-                {files.length > 0 && (
-                  <div>
-                    <p
-                      className="text-[11px] font-semibold uppercase tracking-wide mb-2"
-                      style={{ color: "var(--text-tertiary)" }}
-                    >
-                      Archivos
-                    </p>
-                    <div className="space-y-2">
-                      {files.map((file) => (
-                        <div
-                          key={file.id}
-                          className="flex items-center gap-2 px-3 py-2 rounded-lg"
-                          style={{
-                            backgroundColor: "var(--bg-secondary)",
-                            border: "1px solid var(--border-color)",
-                          }}
-                        >
-                          <FileText
-                            size={16}
-                            style={{ color: "var(--text-tertiary)" }}
-                          />
-                          <div className="flex-1 min-w-0">
-                            <p
-                              className="text-sm truncate"
-                              style={{ color: "var(--text-primary)" }}
-                            >
-                              {file.name}
-                            </p>
-                            <p
-                              className="text-xs"
-                              style={{ color: "var(--text-tertiary)" }}
-                            >
-                              {formatFileSize(file.size)}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-1">
-                            <a
-                              href={file.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="p-1.5 rounded-md transition-colors hover:bg-[var(--bg-hover)]"
-                              style={{ color: "var(--text-secondary)" }}
-                              title="Abrir"
-                            >
-                              <ExternalLink size={14} />
-                            </a>
-                            <a
-                              href={file.url}
-                              download={file.name}
-                              className="p-1.5 rounded-md transition-colors hover:bg-[var(--bg-hover)]"
-                              style={{ color: "var(--text-secondary)" }}
-                              title="Descargar"
-                            >
-                              <Download size={14} />
-                            </a>
-                            {canEdit && (
-                              <button
-                                onClick={() => handleDeleteAttachment(file)}
-                                className="p-1.5 rounded-md transition-colors hover:bg-[var(--bg-hover)]"
-                                style={{ color: "var(--text-error)" }}
-                                title="Eliminar"
-                              >
-                                <X size={14} />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* No attachments message */}
-                {attachments.length === 0 && !isUploading && (
-                  <p
-                    className="text-sm text-center py-4"
-                    style={{ color: "var(--text-tertiary)" }}
-                  >
-                    Sin archivos adjuntos
-                  </p>
-                )}
-              </div>
-            </Section>
           )}
+          <span className="w-px h-5 mx-1" style={{ backgroundColor: "var(--border-color)" }} aria-hidden />
+          <button type="button" onClick={onClose} title="Cerrar (Esc)" aria-label="Cerrar" className="tl-icon-btn">
+            <X size={19} />
+          </button>
+        </div>
+      </header>
 
-          {/* Divider */}
+      {/* Body */}
+      <div
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain"
+        style={{ touchAction: "pan-y", WebkitOverflowScrolling: "touch" }}
+      >
+        <div className={cn(isWide && "grid grid-cols-[minmax(0,1fr)_344px] min-h-full")}>
           <div
-            className="h-px"
-            style={{ backgroundColor: "var(--border-color)" }}
-          />
-
-          {/* Comments */}
-          <Section
-            icon={
-              <MessageSquare
-                size={16}
-                style={{ color: "var(--text-tertiary)" }}
-              />
-            }
-            label="Comentarios"
+            className="px-4 sm:px-6 pt-5 space-y-7 min-w-0"
+            style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 40px)" }}
           >
-            <TaskComments
-              taskId={task.id}
-              listId={task.listId}
-              memberNames={memberNames}
-            />
-          </Section>
-
-          {/* History */}
-          {history.length > 0 && (
-            <Section
-              icon={
-                <History size={16} style={{ color: "var(--text-tertiary)" }} />
-              }
-              label="Historial"
-            >
-              <div className="flex items-center justify-between mb-2">
-                <span
-                  className="text-[var(--text-xs)]"
-                  style={{ color: "var(--text-tertiary)" }}
-                >
-                  {history.length} registro{history.length !== 1 ? "s" : ""}
+            <div>
+              {titleBlock}
+              <p className="mt-2 text-[12px] flex items-center gap-1.5 flex-wrap" style={{ color: "var(--text-tertiary)" }}>
+                <Clock size={12} />
+                Creada {timeAgo(task.createdAt)} por
+                <span className="font-medium" style={{ color: "var(--text-secondary)" }}>
+                  {resolveName(task.createdBy)}
                 </span>
-                <Link
-                  href="/history"
-                  className="text-[var(--text-xs)] font-medium hover:underline"
-                  style={{ color: "var(--text-link)" }}
-                >
-                  Ver todo el historial
-                </Link>
-              </div>
-              <div className="space-y-3">
-                {history.slice(0, historyLimit).map((entry, i) => {
-                  const name =
-                    entry.performedByName || resolveName(entry.performedBy);
-                  const { label, showDiff } = formatHistoryAction(entry.action);
-                  return (
-                    <div key={entry.id || i} className="space-y-1.5">
-                      <div className="flex flex-col gap-1">
-                        <div className="flex items-start gap-2">
-                          <div
-                            className="flex-shrink-0 w-4 h-4 rounded-full flex items-center justify-center mt-0.5"
-                            style={{ backgroundColor: "var(--bg-secondary)" }}
-                          >
-                            <History
-                              size={8}
-                              style={{ color: "var(--text-tertiary)" }}
-                            />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p
-                              className="text-[var(--text-sm)] leading-snug"
-                              style={{ color: "var(--text-primary)" }}
-                            >
-                              <span className="font-medium">{name}</span>{" "}
-                              <span>{label}</span>
-                            </p>
-                          </div>
-                        </div>
-                        <div className="pl-6">
-                          <span
-                            className="text-[var(--text-2xs)]"
-                            style={{ color: "var(--text-tertiary)" }}
-                          >
-                            {formatDateTime(
-                              entry.performedAt ||
-                                (entry as unknown as { createdAt?: string })
-                                  .createdAt,
-                            )}
-                          </span>
-                        </div>
-                      </div>
-                      {showDiff && (
-                        <div className="pl-6 space-y-1.5">
-                          <div
-                            className="rounded-[var(--radius-md)] px-3 py-2 text-[var(--text-xs)]"
-                            style={{
-                              backgroundColor: "var(--bg-secondary)",
-                              color: "var(--text-secondary)",
-                            }}
-                          >
-                            <span
-                              className="font-medium uppercase tracking-wider text-[10px]"
-                              style={{ color: "var(--text-tertiary)" }}
-                            >
-                              Antes
-                            </span>
-                            <p className="mt-0.5 break-words">
-                              {formatHistoryValue(
-                                entry.action,
-                                entry.previousValue,
-                              )}
-                            </p>
-                          </div>
-                          <div className="flex justify-center">
-                            <div
-                              className="w-5 h-5 rounded-full flex items-center justify-center"
-                              style={{ backgroundColor: "var(--bg-secondary)" }}
-                            >
-                              <span style={{ color: "var(--text-tertiary)" }}>
-                                ↓
-                              </span>
-                            </div>
-                          </div>
-                          <div
-                            className="rounded-[var(--radius-md)] px-3 py-2 text-[var(--text-xs)]"
-                            style={{
-                              backgroundColor: "var(--bg-info)",
-                              border: "1px solid var(--border-color)",
-                              color: "var(--text-primary)",
-                            }}
-                          >
-                            <span
-                              className="font-medium uppercase tracking-wider text-[10px]"
-                              style={{ color: "var(--text-info)" }}
-                            >
-                              Ahora
-                            </span>
-                            <p className="mt-0.5 break-words">
-                              {formatHistoryValue(entry.action, entry.newValue)}
-                            </p>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-              {historyLimit < history.length && (
-                <button
-                  onClick={() => setHistoryLimit((l) => l + 5)}
-                  className="w-full mt-3 py-2 rounded-[var(--radius-md)] text-[var(--text-sm)] font-medium transition-colors hover:opacity-90"
-                  style={{
-                    backgroundColor: "var(--bg-secondary)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  Ver más
-                </button>
-              )}
-            </Section>
-          )}
+              </p>
+            </div>
 
-          {/* Meta — creation */}
-          <div
-            className="pt-3 border-t"
-            style={{ borderColor: "var(--border-color)" }}
-          >
-            <span
-              className="text-[var(--text-2xs)] flex items-center gap-1"
-              style={{ color: "var(--text-tertiary)" }}
-            >
-              <Clock size={10} />
-              Creada {timeAgo(task.createdAt)} por{" "}
-              <strong
-                className="font-medium"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                {resolveName(task.createdBy)}
-              </strong>
-            </span>
+            {!isWide && (
+              <div className="tl-card p-4 space-y-5" style={{ boxShadow: "none" }}>
+                {propertyBlocks}
+              </div>
+            )}
+
+            {descriptionBlock}
+            {attachmentsBlock}
+            {activityBlock}
           </div>
+
+          {isWide && (
+            <aside
+              className="border-l px-5 py-5 space-y-6 min-w-0"
+              style={{ borderColor: "var(--border-color)", backgroundColor: "var(--bg-primary)" }}
+              aria-label="Propiedades de la tarea"
+            >
+              {propertyBlocks}
+            </aside>
+          )}
         </div>
       </div>
 
@@ -2275,15 +1933,16 @@ export default function TaskDetailPanel({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 10 }}
             transition={{ duration: 0.12 }}
-            className="absolute bottom-4 left-1/2 -translate-x-1/2 z-50 px-3 py-2 rounded-lg text-[var(--text-sm)] font-medium shadow-[var(--shadow-toast)] flex items-center gap-2"
+            role="status"
+            className="absolute left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-lg text-[13px] font-medium shadow-[var(--shadow-toast)] flex items-center gap-2 max-w-[calc(100%-2rem)]"
             style={{
-              backgroundColor: "var(--bg-secondary)",
-              color: "var(--text-primary)",
-              whiteSpace: "nowrap",
+              bottom: "calc(env(safe-area-inset-bottom, 0px) + 16px)",
+              backgroundColor: "var(--bg-tooltip)",
+              color: "var(--text-inverse)",
             }}
           >
-            <Check size={13} style={{ color: "var(--text-success)" }} />
-            {toast}
+            <Check size={14} style={{ color: "var(--text-success)" }} />
+            <span className="truncate">{toast}</span>
           </motion.div>
         )}
       </AnimatePresence>
@@ -2301,62 +1960,54 @@ export default function TaskDetailPanel({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
             className="fixed inset-0 z-[9000]"
-            style={{
-              backgroundColor: "var(--bg-modal-overlay)",
-              backdropFilter: "blur(2px)",
-            }}
+            style={{ backgroundColor: "var(--bg-modal-overlay)", backdropFilter: "blur(2px)" }}
             onClick={onClose}
+            aria-hidden
           />
 
-          {/* Mobile sheet — full-screen, horizontally locked */}
-          <div
-            className="sm:hidden fixed inset-0 z-[9001]"
-            style={{
-              width: "100vw",
-              maxWidth: "100vw",
-              height: "100dvh",
-              maxHeight: "100dvh",
-            }}
-          >
+          {isDesktop ? (
             <motion.div
-              initial={{ y: "100%" }}
-              animate={{ y: 0 }}
-              exit={{ y: "100%" }}
-              transition={{ type: "spring", damping: 32, stiffness: 320 }}
-              className="h-full flex flex-col shadow-[var(--shadow-modal)]"
-              style={{
-                backgroundColor: "var(--bg-card)",
-                touchAction: "pan-y",
-                paddingBottom: "env(safe-area-inset-bottom, 0px)",
-              }}
-            >
-              <div className="flex justify-center pt-2.5 pb-0 flex-shrink-0">
-                <div
-                  className="w-8 h-1 rounded-full"
-                  style={{ backgroundColor: "var(--border-color)" }}
-                />
-              </div>
-              <div className="flex-1 overflow-hidden">{panelContent}</div>
-            </motion.div>
-          </div>
-
-          {/* Desktop panel */}
-          <div className="hidden sm:block fixed inset-y-0 right-0 z-[9001] w-[400px] lg:w-[440px]">
-            <motion.div
-              initial={{ x: "100%", opacity: 0 }}
+              key="task-panel-desktop"
+              role="dialog"
+              aria-modal="true"
+              aria-label={task.title}
+              initial={{ x: 32, opacity: 0 }}
               animate={{ x: 0, opacity: 1 }}
-              exit={{ x: "100%", opacity: 0 }}
-              transition={{ type: "spring", damping: 32, stiffness: 300 }}
-              className="h-full shadow-[var(--shadow-panel)]"
+              exit={{ x: 32, opacity: 0 }}
+              transition={{ type: "spring", damping: 34, stiffness: 340 }}
+              className="fixed top-2 bottom-2 right-2 z-[9001] overflow-hidden rounded-2xl shadow-[var(--shadow-modal)]"
               style={{
+                width: isWide ? "min(1040px, calc(100vw - 96px))" : "min(640px, calc(100vw - 16px))",
                 backgroundColor: "var(--bg-card)",
-                borderLeft: "1px solid var(--border-color)",
+                border: "1px solid var(--border-color)",
               }}
             >
               {panelContent}
             </motion.div>
-          </div>
+          ) : (
+            <motion.div
+              key="task-panel-mobile"
+              role="dialog"
+              aria-modal="true"
+              aria-label={task.title}
+              initial={{ y: "100%" }}
+              animate={{ y: 0 }}
+              exit={{ y: "100%" }}
+              transition={{ type: "spring", damping: 34, stiffness: 340 }}
+              className="fixed inset-0 z-[9001] flex flex-col overflow-hidden"
+              style={{
+                width: "100vw",
+                height: "100dvh",
+                backgroundColor: "var(--bg-card)",
+                paddingTop: "env(safe-area-inset-top, 0px)",
+                touchAction: "pan-y",
+              }}
+            >
+              {panelContent}
+            </motion.div>
+          )}
 
           <AttachmentViewer
             open={viewerIndex !== null}
@@ -2365,8 +2016,6 @@ export default function TaskDetailPanel({
             onClose={() => setViewerIndex(null)}
           />
 
-          {/* Date/reminder pickers — rendered once at portal level so they
-              are not duplicated by the mobile+desktop panelContent renders */}
           <ReminderPicker
             isOpen={reminderPickerOpen}
             onClose={() => setReminderPickerOpen(false)}
@@ -2388,7 +2037,6 @@ export default function TaskDetailPanel({
             selectedDate={task.dueDate}
           />
 
-          {/* Delete confirm (compact) */}
           <ConfirmDeleteDialog
             isOpen={showDeleteConfirm}
             onClose={() => setShowDeleteConfirm(false)}

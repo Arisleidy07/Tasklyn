@@ -14,6 +14,8 @@ interface AutoResizeTextareaProps {
   onBlur?: () => void;
   id?: string;
   style?: React.CSSProperties;
+  "aria-label"?: string;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
 }
 
 export default function AutoResizeTextarea({
@@ -27,6 +29,8 @@ export default function AutoResizeTextarea({
   onBlur,
   id,
   style,
+  "aria-label": ariaLabel,
+  onKeyDown,
 }: AutoResizeTextareaProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [isOverflowing, setIsOverflowing] = useState(false);
@@ -54,6 +58,8 @@ export default function AutoResizeTextarea({
       value={value}
       onChange={handleChange}
       onBlur={onBlur}
+      onKeyDown={onKeyDown}
+      aria-label={ariaLabel}
       placeholder={placeholder}
       autoFocus={autoFocus}
       rows={minRows}

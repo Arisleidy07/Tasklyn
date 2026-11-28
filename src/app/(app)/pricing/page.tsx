@@ -3,7 +3,7 @@
 // ============================================
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { useAuthStore } from "@/stores/authStore";
@@ -17,30 +17,30 @@ export default function PricingPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, isAuthenticated } = useAuthStore();
+  // Pre-select a plan when arriving from the landing page after login
+  // (?plan=pro&subscribe=1).
   const [selectedPlan, setSelectedPlan] = useState<"pro" | "business" | null>(
-    null,
+    () => {
+      const plan = searchParams.get("plan");
+      return searchParams.get("subscribe") === "1" &&
+        (plan === "pro" || plan === "business")
+        ? plan
+        : null;
+    },
   );
 
   const currentPlan = user?.plan ?? "free";
 
-  useEffect(() => {
-    const plan = searchParams.get("plan");
-    const subscribe = searchParams.get("subscribe");
-    if (subscribe === "1" && (plan === "pro" || plan === "business")) {
-      setSelectedPlan(plan);
-    }
-  }, [searchParams]);
 
   const handleSelectPlan = (planId: string) => {
     if (planId === "free") {
       if (isAuthenticated || user) {
-        router.push("/dashboard");
+        router.push("/activity");
       } else {
         if (typeof window !== "undefined") {
-          localStorage.setItem("tasklyn-redirect-after-login", "/dashboard");
+          localStorage.setItem("tasklyn-redirect-after-login", "/activity");
         }
-        const { useAuthStore } = require("@/stores/authStore");
-        useAuthStore.getState().login();
+        void useAuthStore.getState().login();
       }
       return;
     }

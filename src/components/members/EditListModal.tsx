@@ -1703,7 +1703,7 @@ export default function EditListModal({
                     className="font-bold text-base"
                     style={{ color: "var(--text-primary)" }}
                   >
-                    Eliminar categoría "{deleteCategoryTarget.name}"
+                    Eliminar categoría &ldquo;{deleteCategoryTarget.name}&rdquo;
                   </p>
                   <p
                     className="text-sm mt-1"

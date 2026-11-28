@@ -442,6 +442,8 @@ function KPICard({
 
 export default function TeamDashboardPage() {
   const { user } = useAuthStore();
+  // Captured once per mount: "days left" on goals doesn't need to tick live.
+  const [renderNow] = useState(() => Date.now());
   const {
     teams,
     currentTeam,
@@ -880,7 +882,7 @@ export default function TeamDashboardPage() {
                   const daysLeft = Math.max(
                     0,
                     Math.ceil(
-                      (new Date(goal.endDate).getTime() - Date.now()) /
+                      (new Date(goal.endDate).getTime() - renderNow) /
                         86400000,
                     ),
                   );

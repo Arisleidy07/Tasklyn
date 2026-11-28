@@ -48,6 +48,7 @@ ui-debug.log
 
 # Local emulator build
 /.next-emulators/
+/.next-preview/
 
 # Firebase CLI debug logs
 firebase-debug*.log

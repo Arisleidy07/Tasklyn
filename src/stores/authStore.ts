@@ -71,14 +71,20 @@ export const useAuthStore = create<AuthState>()(
             isLoading: false,
           });
 
-          // Handle post-login redirect if a landing-page plan was selected
-          const redirectTo =
-            typeof window !== "undefined"
-              ? localStorage.getItem("tasklyn-redirect-after-login")
-              : null;
-          if (redirectTo) {
+          // Post-login redirect: honour an internal path stored before login
+          // (plan checkout, invitations…); otherwise open the Activity Center.
+          if (typeof window !== "undefined") {
+            const stored = localStorage.getItem("tasklyn-redirect-after-login");
             localStorage.removeItem("tasklyn-redirect-after-login");
-            window.location.href = redirectTo;
+            const isSafeInternal =
+              !!stored && stored.startsWith("/") && !stored.startsWith("//");
+            const target = isSafeInternal ? stored! : "/activity";
+            const here = window.location.pathname;
+            // Only navigate away from public entry points or when a specific
+            // destination was requested — never yank users out of the app.
+            if (isSafeInternal || here === "/" || here === "/pricing") {
+              window.location.href = target;
+            }
           }
         } catch (error) {
           console.error("Login error:", error);

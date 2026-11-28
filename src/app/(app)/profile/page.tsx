@@ -256,196 +256,170 @@ export default function ProfilePage() {
         style={{ backgroundColor: "var(--bg-secondary)" }}
       >
         <div className="max-w-4xl mx-auto px-4 sm:px-6 md:px-8 pt-4 sm:pt-6 md:pt-8 pb-6 md:pb-12">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
+          <motion.section
+            initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            className="rounded-2xl border shadow-sm overflow-hidden mb-6"
-            style={{
-              backgroundColor: "var(--bg-card)",
-              borderColor: "var(--border-color)",
-            }}
+            transition={{ duration: 0.25 }}
+            className="tl-card overflow-hidden mb-6"
           >
-            <div className="px-4 sm:px-6 md:px-8 pt-5 sm:pt-7 pb-4 sm:pb-6">
-              <div className="flex flex-col sm:flex-row sm:items-start gap-4 sm:gap-5 mb-5 sm:mb-6">
-                <div className="flex items-center gap-4 min-w-0 flex-1">
+            {/* Subtle brand band */}
+            <div
+              className="h-20 sm:h-24"
+              style={{
+                background:
+                  "linear-gradient(120deg, var(--accent-soft-strong), var(--accent-soft) 55%, transparent)",
+                borderBottom: "1px solid var(--border-color)",
+              }}
+              aria-hidden
+            />
+            <div className="px-4 sm:px-6 md:px-8 pb-5 sm:pb-6">
+              <div className="flex flex-col sm:flex-row sm:items-end gap-4 -mt-10 sm:-mt-12">
+                <button
+                  type="button"
+                  onClick={handleOpenEdit}
+                  className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full flex-shrink-0 group self-start"
+                  style={{ boxShadow: "0 0 0 4px var(--bg-card), var(--shadow-panel)" }}
+                  aria-label="Cambiar foto de perfil"
+                  title="Cambiar foto de perfil"
+                >
                   <Avatar
                     name={user.name}
                     photoURL={user.photoURL}
                     size="xl"
-                    className="w-16 h-16 sm:w-20 sm:h-20 text-xl ring-4 shadow-md flex-shrink-0"
+                    className="!w-full !h-full text-2xl"
                   />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <h1
-                        className="text-xl sm:text-2xl font-bold tracking-tight truncate"
-                        style={{ color: "var(--text-primary)" }}
-                      >
-                        {user.name}
-                      </h1>
-                      <button
-                        onClick={handleOpenEdit}
-                        className="w-8 h-8 rounded-lg flex items-center justify-center transition-colors flex-shrink-0 hover:bg-[var(--bg-hover)]"
-                        style={{ color: "var(--text-secondary)" }}
-                        title="Editar perfil"
-                        aria-label="Editar perfil"
-                      >
-                        <Edit2 size={14} />
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-2 mt-1 min-w-0">
-                      <Badge
-                        variant={
-                          user.plan === "pro" || user.plan === "business"
-                            ? "blue"
-                            : "default"
-                        }
-                      >
-                        {user.plan === "business"
-                          ? "BUSINESS"
-                          : user.plan === "pro"
-                            ? "PRO"
-                            : "Gratis"}
-                      </Badge>
-                      <span
-                        className="flex items-center gap-1 text-xs truncate"
-                        style={{ color: "var(--text-tertiary)" }}
-                      >
-                        <Calendar size={11} className="flex-shrink-0" />
-                        Miembro desde {joinDate}
-                      </span>
-                    </div>
-                    <div
-                      className="flex items-center gap-1.5 text-sm mt-1.5 min-w-0"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      <Mail size={12} className="flex-shrink-0" />
-                      <span className="truncate">{user.email}</span>
-                    </div>
-                  </div>
-                </div>
-                <div className="flex sm:flex-col gap-2 flex-shrink-0">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => router.push("/pricing")}
-                    icon={<Crown size={14} />}
-                    className="whitespace-nowrap flex-1 sm:flex-none h-9"
-                  >
-                    Ver planes
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={handleLogout}
-                    className="flex-1 sm:flex-none h-9 text-red-500 hover:text-red-600 hover:!bg-[rgba(239,68,68,0.08)]"
-                    icon={<LogOut size={14} />}
-                  >
-                    Salir
-                  </Button>
-                </div>
-              </div>
-
-              {/* Stats row */}
-              <motion.div
-                className="grid grid-cols-2 gap-3 sm:gap-4"
-                initial="hidden"
-                animate="visible"
-                variants={{
-                  visible: {
-                    transition: { staggerChildren: 0.07, delayChildren: 0.1 },
-                  },
-                }}
-              >
-                {stats.map((s) => (
-                  <motion.div
-                    key={s.label}
-                    variants={{
-                      hidden: { opacity: 0, y: 10 },
-                      visible: { opacity: 1, y: 0 },
-                    }}
-                    transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
-                    whileHover={{
-                      y: -2,
-                      boxShadow: "0 4px 16px -4px rgba(59,130,246,0.12)",
-                    }}
-                    className="p-3 sm:p-4 rounded-xl border transition-colors"
-                    style={{
-                      backgroundColor: "var(--bg-secondary)",
-                      borderColor: "var(--border-color)",
-                    }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.borderColor =
-                        "var(--border-secondary)";
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.borderColor = "var(--border-color)";
-                    }}
-                  >
-                    <div
-                      className="w-8 h-8 rounded-lg flex items-center justify-center mb-2"
-                      style={s.bgStyle}
-                    >
-                      <s.icon size={16} className={s.color} />
-                    </div>
-                    <p
-                      className="text-xl sm:text-2xl font-bold"
+                  <span className="absolute inset-0 rounded-full bg-black/45 text-white opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity flex items-center justify-center">
+                    <Camera size={20} />
+                  </span>
+                </button>
+                <div className="flex-1 min-w-0 sm:pb-1">
+                  <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                    <h1
+                      className="text-xl sm:text-2xl font-semibold tracking-tight truncate max-w-full"
                       style={{ color: "var(--text-primary)" }}
                     >
-                      {s.value}
-                    </p>
-                    <p
-                      className="text-xs mt-0.5 leading-tight"
-                      style={{ color: "var(--text-secondary)" }}
+                      {user.name}
+                    </h1>
+                    <Badge
+                      variant={
+                        user.plan === "pro" || user.plan === "business"
+                          ? "blue"
+                          : "default"
+                      }
                     >
-                      {s.label}
-                    </p>
-                  </motion.div>
-                ))}
-              </motion.div>
-            </div>
-
-            {/* Barra de progreso de tareas */}
-            {userTasks.length > 0 && (
-              <div
-                className="px-4 sm:px-6 md:px-8 py-3 sm:py-4 border-t"
-                style={{
-                  borderColor: "var(--border-color)",
-                  backgroundColor: "var(--bg-secondary)",
-                }}
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <span
-                    className="text-xs font-medium flex items-center gap-1"
-                    style={{ color: "var(--text-tertiary)" }}
-                  >
-                    <TrendingUp size={12} />
-                    Progreso general de tareas
-                  </span>
-                  <span className="text-xs font-bold text-blue-600">
-                    {completionRate}%
-                  </span>
-                </div>
-                <div
-                  className="h-1.5 rounded-full overflow-hidden"
-                  style={{ backgroundColor: "var(--border-color)" }}
-                >
+                      {user.plan === "business"
+                        ? "Business"
+                        : user.plan === "pro"
+                          ? "Pro"
+                          : "Gratis"}
+                    </Badge>
+                  </div>
                   <div
-                    className="h-full bg-blue-600 rounded-full transition-all duration-700"
-                    style={{ width: `${completionRate}%` }}
-                  />
+                    className="flex items-center gap-x-4 gap-y-1 mt-1.5 text-[13px] flex-wrap min-w-0"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <Mail size={13} className="flex-shrink-0" />
+                      <span className="truncate">{user.email}</span>
+                    </span>
+                    <span
+                      className="flex items-center gap-1.5"
+                      style={{ color: "var(--text-tertiary)" }}
+                    >
+                      <Calendar size={13} className="flex-shrink-0" />
+                      Miembro desde {joinDate}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex gap-2 flex-shrink-0">
+                  <button type="button" onClick={handleOpenEdit} className="tl-btn tl-btn-secondary flex-1 sm:flex-none">
+                    <Edit2 size={14} /> Editar perfil
+                  </button>
+                  <button type="button" onClick={() => router.push("/pricing")} className="tl-btn tl-btn-secondary flex-1 sm:flex-none">
+                    <Crown size={14} /> Planes
+                  </button>
                 </div>
               </div>
-            )}
-          </motion.div>
+
+              {/* Personal statistics */}
+              <div className="mt-6 grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {stats.map((s) => (
+                  <div
+                    key={s.label}
+                    className="rounded-xl border p-3.5 sm:p-4 flex items-center gap-3 min-w-0"
+                    style={{
+                      backgroundColor: "var(--bg-primary)",
+                      borderColor: "var(--border-color)",
+                    }}
+                  >
+                    <span
+                      className="w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0"
+                      style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
+                    >
+                      <s.icon size={17} />
+                    </span>
+                    <div className="min-w-0">
+                      <p
+                        className="text-xl font-semibold leading-none tabular-nums"
+                        style={{ color: "var(--text-primary)" }}
+                      >
+                        {s.value}
+                      </p>
+                      <p
+                        className="text-[12px] mt-1 leading-tight"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        {s.label}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {userTasks.length > 0 && (
+                <div className="mt-5">
+                  <div className="flex items-center justify-between mb-2">
+                    <span
+                      className="text-[12px] font-medium flex items-center gap-1.5"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      <TrendingUp size={13} />
+                      Progreso general de tareas
+                    </span>
+                    <span
+                      className="text-[12px] font-semibold tabular-nums"
+                      style={{ color: "var(--accent)" }}
+                    >
+                      {completionRate}%
+                    </span>
+                  </div>
+                  <div
+                    className="h-1.5 rounded-full overflow-hidden"
+                    style={{ backgroundColor: "var(--bg-tertiary)" }}
+                    role="progressbar"
+                    aria-valuenow={completionRate}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label="Progreso general de tareas"
+                  >
+                    <div
+                      className="h-full rounded-full transition-all duration-700"
+                      style={{ width: `${completionRate}%`, backgroundColor: "var(--accent)" }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          </motion.section>
 
           {/* Secciones inferiores */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
             {/* Mis listas */}
             <motion.div
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.15 }}
-              className="rounded-2xl border shadow-sm p-4 sm:p-6"
+              className="tl-card p-4 sm:p-6"
               style={{
                 backgroundColor: "var(--bg-card)",
                 borderColor: "var(--border-color)",
@@ -502,7 +476,7 @@ export default function ProfilePage() {
                       <span className="text-sm font-medium truncate flex-1">
                         {list.name}
                       </span>
-                      <span style={{ color: "var(--text-tertiary)" }}>
+                      <span className="text-xs flex-shrink-0" style={{ color: "var(--text-tertiary)" }}>
                         {list.members.length} miembro
                         {list.members.length !== 1 ? "s" : ""}
                       </span>
@@ -517,7 +491,7 @@ export default function ProfilePage() {
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.2 }}
-              className="rounded-2xl border shadow-sm p-4 sm:p-6"
+              className="tl-card p-4 sm:p-6"
               style={{
                 backgroundColor: "var(--bg-card)",
                 borderColor: "var(--border-color)",
@@ -711,6 +685,14 @@ export default function ProfilePage() {
                     style={{ color: "var(--text-tertiary)" }}
                   />
                 </Link>
+
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="tl-btn tl-btn-ghost w-full !justify-start !text-[var(--text-error)] hover:!bg-[var(--bg-error)]"
+                >
+                  <LogOut size={14} /> Cerrar sesión
+                </button>
               </div>
             </motion.div>
 
@@ -719,11 +701,7 @@ export default function ProfilePage() {
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.25 }}
-              className="rounded-2xl border shadow-sm p-4 sm:p-6"
-              style={{
-                backgroundColor: "var(--bg-card)",
-                borderColor: "var(--border-color)",
-              }}
+              className="tl-card p-4 sm:p-6 lg:col-span-2"
             >
               <h2
                 className="text-sm font-semibold flex items-center gap-2 mb-4"
@@ -779,7 +757,7 @@ export default function ProfilePage() {
           <div className="flex flex-col items-center">
             <div className="relative group">
               <div
-                className="w-24 h-24 rounded-full flex items-center justify-center overflow-hidden ring-4 transition-all"
+                className="w-24 h-24 rounded-full flex items-center justify-center overflow-hidden transition-all"
                 style={{ backgroundColor: "var(--bg-secondary)" }}
               >
                 {editPhotoURL ? (
@@ -797,7 +775,7 @@ export default function ProfilePage() {
                 className="absolute -bottom-1 -right-1 w-8 h-8 rounded-full flex items-center justify-center shadow-lg transition-all hover:scale-105 active:scale-95"
                 style={{
                   backgroundColor: "#2563eb",
-                  color: "var(--text-on-accent)",
+                  color: "#ffffff",
                 }}
                 onMouseEnter={(e) => {
                   e.currentTarget.style.backgroundColor = "#1d4ed8";
@@ -813,7 +791,6 @@ export default function ProfilePage() {
               ref={fileInputRef}
               type="file"
               accept="image/*"
-              capture="environment"
               onChange={handleFileSelect}
               className="hidden"
             />

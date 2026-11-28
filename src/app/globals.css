@@ -95,6 +95,19 @@
   --bg-glass: rgba(255, 255, 255, 0.96);
   --border-glass: rgba(255, 255, 255, 0.55);
   --shadow-glass: 0 1px 3px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
+
+  /* Brand accent */
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.08);
+  --accent-soft-strong: rgba(37, 99, 235, 0.14);
+  --accent-ring: rgba(37, 99, 235, 0.18);
+  --accent-contrast: #ffffff;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
 }
 
 .glass-card {
@@ -206,6 +219,14 @@
   --shadow-button: 0 1px 1px rgba(0, 0, 0, 0.2);
   --shadow-toast: 0 4px 12px rgba(0, 0, 0, 0.3);
   --shadow-focus: 0 0 0 2px rgba(96, 165, 250, 0.25);
+
+  /* Brand accent */
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-soft: rgba(59, 130, 246, 0.12);
+  --accent-soft-strong: rgba(59, 130, 246, 0.2);
+  --accent-ring: rgba(96, 165, 250, 0.3);
+  --accent-contrast: #ffffff;
 }
 
 /* ============================================
@@ -676,13 +697,6 @@ select option {
   background-clip: text;
 }
 
-/* Premium glass card */
-.glass-card {
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.7);
-}
 
 @keyframes tab-slide {
   from {
@@ -1511,4 +1525,333 @@ body {
 
 .app-theme-dark-glass *::-webkit-scrollbar-thumb {
   background-color: rgba(51, 65, 85, 0.6);
+}
+
+/* ============================================
+   TASKLYN DESIGN SYSTEM — shared primitives
+   Use these instead of ad-hoc inline styles so every surface
+   (task view, settings, profile, forms) looks the same.
+   ============================================ */
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tl-field input:focus-visible,
+.tl-field textarea:focus-visible,
+.tl-field select:focus-visible {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@layer components {
+/* Surface card */
+.tl-card {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+/* Small uppercase section label */
+.tl-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+/* Section heading inside content areas */
+.tl-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* Field shell: wraps an input/textarea/button that looks like an input */
+.tl-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  width: 100%;
+  padding: 0 12px;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: 14px;
+  text-align: left;
+  transition:
+    border-color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease,
+    background-color var(--dur-fast) ease;
+}
+.tl-field:hover {
+  border-color: var(--border-input);
+}
+.tl-field:focus-within,
+button.tl-field:focus-visible {
+  outline: none;
+  border-color: var(--border-input-focus);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.tl-field[aria-invalid="true"] {
+  border-color: var(--text-error);
+}
+.tl-field > input,
+.tl-field > textarea {
+  flex: 1;
+  min-width: 0;
+  background: transparent !important;
+  border: 0;
+  outline: none;
+  color: inherit;
+}
+
+/* Quiet field: transparent until hovered/focused (inline editing) */
+.tl-field-quiet {
+  border-color: transparent;
+  background-color: transparent;
+}
+.tl-field-quiet:hover {
+  background-color: var(--bg-hover);
+  border-color: transparent;
+}
+.tl-field-quiet:focus-within {
+  background-color: var(--bg-input);
+}
+
+/* Chip / quick option */
+.tl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
+}
+.tl-chip:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+.tl-chip[data-active="true"] {
+  background-color: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.tl-chip-accent {
+  color: var(--accent);
+}
+
+/* Icon button */
+.tl-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  color: var(--text-tertiary);
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+.tl-icon-btn:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+.tl-icon-btn-sm {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+.tl-icon-btn-danger:hover {
+  background-color: var(--bg-error);
+  color: var(--text-error);
+}
+
+/* Buttons */
+.tl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    opacity var(--dur-fast) ease;
+}
+.tl-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.tl-btn-primary {
+  background-color: var(--accent);
+  color: var(--accent-contrast);
+}
+.tl-btn-primary:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+}
+.tl-btn-secondary {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+.tl-btn-secondary:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+}
+.tl-btn-ghost {
+  color: var(--text-secondary);
+}
+.tl-btn-ghost:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* Dropdown menu */
+.tl-menu {
+  min-width: 190px;
+  padding: 4px;
+  background-color: var(--bg-dropdown);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-panel);
+}
+.tl-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--text-primary);
+  text-align: left;
+  transition: background-color var(--dur-fast) ease;
+}
+.tl-menu-item:hover,
+.tl-menu-item:focus-visible {
+  background-color: var(--bg-hover);
+  outline: none;
+}
+.tl-menu-item-danger {
+  color: var(--text-error);
+}
+.tl-menu-item-danger:hover {
+  background-color: var(--bg-error);
+}
+
+/* Segmented tabs */
+.tl-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background-color: var(--bg-secondary);
+}
+.tl-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+.tl-tab:hover {
+  color: var(--text-primary);
+}
+.tl-tab[aria-selected="true"] {
+  background-color: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-card);
+}
+.tl-tab-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  background-color: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+
+/* Status / meta badge */
+.tl-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.tl-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+/* Skeleton loader */
+.tl-skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--bg-secondary) 0%,
+    var(--bg-hover) 50%,
+    var(--bg-secondary) 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.6s infinite;
+  border-radius: 8px;
+}
 }

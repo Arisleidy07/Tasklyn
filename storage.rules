@@ -18,6 +18,13 @@ service firebase.storage {
     //   * forms:   forms/{formId} + teams/{teamId}
     // Every rule below touches <= 2 documents in its worst case.
     //
+    // IAM: firestore.get()/exists() here need the Storage service agent
+    // (service-<projectNumber>@gcp-sa-firebasestorage.iam.gserviceaccount.com)
+    // to hold roles/firebaserules.firestoreServiceAgent. Without it EVERY
+    // cross-service check fails with 403. `firebase deploy` only grants it
+    // when run from an interactive terminal (it is skipped with
+    // --non-interactive / no TTY) — deploy from a real terminal.
+    //
     // Missing documents: firestore.get() returns null and reading .data on it
     // raises an error (= deny), so every read is guarded with exists().
     // ─────────────────────────────────────────────────────────────────────

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import { motion } from "framer-motion";
+import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/authStore";
 import { useListStore } from "@/stores/listStore";
 import { useTeamStore } from "@/stores/teamStore";
@@ -88,6 +89,36 @@ const ACTION_META: Record<
   },
 };
 
+/** Where an activity entry should take the user when clicked. */
+function activityHref(entry: ActivityItem): string | null {
+  if (entry.action === "deleted") {
+    return entry.listId ? `/lists/${entry.listId}` : null;
+  }
+  if (entry.targetType === "task" || entry.targetType === "comment") {
+    const taskId =
+      entry.targetType === "task"
+        ? entry.targetId
+        : (entry.metadata?.taskId as string | undefined);
+    if (entry.listId) {
+      return taskId
+        ? `/lists/${entry.listId}?task=${encodeURIComponent(taskId)}`
+        : `/lists/${entry.listId}`;
+    }
+  }
+  if (entry.targetType === "list") return `/lists/${entry.targetId}`;
+  if (entry.targetType === "team") return `/teams/${entry.targetId}`;
+  if (entry.listId) return `/lists/${entry.listId}`;
+  if (entry.teamId) return `/teams/${entry.teamId}`;
+  return null;
+}
+
+const TARGET_NOUN: Record<ActivityItem["targetType"], string> = {
+  task: "la tarea",
+  list: "la lista",
+  team: "el equipo",
+  comment: "en la tarea",
+};
+
 function groupByDate(entries: ActivityItem[]) {
   const groups: Record<string, ActivityItem[]> = {};
   entries.forEach((e) => {
@@ -114,6 +145,7 @@ export default function ActivityPage() {
     subscribeToTeamActivity,
     cleanup,
   } = useActivityStore();
+  const router = useRouter();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<ActionFilter>("all");
 
@@ -280,7 +312,7 @@ export default function ActivityPage() {
                         color: "var(--text-secondary)",
                         borderColor: "var(--border-color)",
                       }
-                    : { color: "var(--text-on-accent)" }
+                    : { color: "#ffffff" }
                 }
               >
                 {f === "all"
@@ -337,13 +369,26 @@ export default function ActivityPage() {
                 {items.map((entry, i) => {
                   const meta = ACTION_META[entry.action] || ACTION_META.updated;
                   const Icon = meta.icon;
+                  const href = activityHref(entry);
                   return (
                     <motion.div
                       key={entry.id}
+                      role={href ? "link" : undefined}
+                      tabIndex={href ? 0 : undefined}
+                      onClick={() => href && router.push(href)}
+                      onKeyDown={(e) => {
+                        if (href && (e.key === "Enter" || e.key === " ")) {
+                          e.preventDefault();
+                          router.push(href);
+                        }
+                      }}
                       initial={{ opacity: 0, x: -8 }}
                       animate={{ opacity: 1, x: 0 }}
                       transition={{ delay: i * 0.02 }}
-                      className="flex items-start gap-3 p-4 rounded-2xl border transition-colors group"
+                      className={cn(
+                        "flex items-start gap-3 p-4 rounded-2xl border transition-colors group",
+                        href && "cursor-pointer",
+                      )}
                       style={{
                         backgroundColor: "var(--bg-card)",
                         borderColor: "var(--border-color)",
@@ -373,12 +418,12 @@ export default function ActivityPage() {
                           <span className={cn("font-medium", meta.color)}>
                             {meta.label}
                           </span>
-                          {" la tarea "}
+                          {` ${TARGET_NOUN[entry.targetType] || "la tarea"} `}
                           <span
-                            className="font-medium truncate block"
+                            className="font-medium break-words"
                             style={{ color: "var(--text-primary)" }}
                           >
-                            "{entry.targetName}"
+                            &ldquo;{entry.targetName}&rdquo;
                           </span>
                           {entry.details && (
                             <span style={{ color: "var(--text-tertiary)" }}>
@@ -387,7 +432,7 @@ export default function ActivityPage() {
                             </span>
                           )}
                         </p>
-                        <div className="flex items-center gap-2 mt-1">
+                        <div className="flex items-center gap-2 mt-1.5 min-w-0 flex-wrap">
                           <span
                             className={cn(
                               "inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full",
@@ -399,12 +444,14 @@ export default function ActivityPage() {
                             {meta.label.charAt(0).toUpperCase() +
                               meta.label.slice(1)}
                           </span>
-                          <span
-                            className="text-xs"
-                            style={{ color: "var(--text-tertiary)" }}
-                          >
-                            {entry.listName}
-                          </span>
+                          {(entry.listName || entry.teamName) && (
+                            <span
+                              className="text-xs truncate min-w-0"
+                              style={{ color: "var(--text-tertiary)" }}
+                            >
+                              {entry.listName || entry.teamName}
+                            </span>
+                          )}
                           <span
                             className="text-xs"
                             style={{ color: "var(--border-color)" }}

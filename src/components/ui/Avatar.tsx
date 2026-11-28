@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { cn, getInitials } from "@/lib/utils";
 
 interface AvatarProps {
@@ -42,11 +42,9 @@ export default function Avatar({
   size = "md",
   className,
 }: AvatarProps) {
-  const [error, setError] = useState(false);
-
-  useEffect(() => {
-    setError(false);
-  }, [photoURL]);
+  // Remember which URL failed so a new photoURL is retried automatically.
+  const [failedURL, setFailedURL] = useState<string | null>(null);
+  const error = !!photoURL && failedURL === photoURL;
 
   if (photoURL && !error) {
     return (
@@ -55,7 +53,7 @@ export default function Avatar({
         alt={name}
         onError={() => {
           console.warn("[Avatar] Failed to load photoURL:", photoURL);
-          setError(true);
+          setFailedURL(photoURL);
         }}
         className={cn("rounded-full object-cover", sizeMap[size], className)}
       />

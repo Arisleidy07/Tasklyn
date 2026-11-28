@@ -34,14 +34,21 @@ import {
   X,
   MapPin,
   Camera,
-  Upload,
   AlertCircle,
   Loader2,
   Search,
   ChevronRight,
   ExternalLink,
   Link2,
+  ClipboardList,
+  UserRound,
+  Clock,
+  ImagePlus,
+  CheckCircle2,
+  LocateFixed,
+  Send,
 } from "lucide-react";
+import UploadErrorDialog, { type UploadFailure } from "@/components/ui/UploadErrorDialog";
 import { motion, AnimatePresence } from "framer-motion";
 
 interface CreateReportFormProps {
@@ -61,6 +68,25 @@ const SERVICE_TYPES: ServiceType[] = [
   "TRASLADO",
   "OTROS",
 ];
+
+const SERVICE_TYPE_LABELS: Record<ServiceType, string> = {
+  INSTALACION: "Instalación",
+  AVERIA: "Avería",
+  REVISION: "Revisión",
+  RETIRO: "Retiro",
+  CAMBIO_DE_CABLE: "Cambio de cable",
+  CAMBIO_DE_TERMINAL: "Cambio de terminal",
+  CAMBIO_ROUTER: "Cambio de router",
+  TRASLADO: "Traslado",
+  OTROS: "Otros",
+};
+
+const RESULT_LABELS: Record<ReportResult, string> = {
+  TERMINADO: "Terminado",
+  PENDIENTE: "Pendiente",
+  NO_SE_PUDO_REALIZAR: "No se pudo realizar",
+  OTROS: "Otros",
+};
 
 const RESULTS: ReportResult[] = [
   "TERMINADO",
@@ -180,7 +206,13 @@ export default function CreateReportForm({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittedReportIdRef = useRef<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  // Submit / upload failures are shown in a modal (never over previews)
+  const [submitError, setSubmitError] = useState<{
+    title: string;
+    message: string;
+    failures?: UploadFailure[];
+    canRetry: boolean;
+  } | null>(null);
   const [validationErrors, setValidationErrors] = useState<
     Record<string, string>
   >({});
@@ -243,7 +275,7 @@ export default function CreateReportForm({
   // ---- GPS / Maps ----
   const getCurrentLocation = () => {
     if (!navigator.geolocation) {
-      setError("Tu navegador no soporta geolocalización");
+      setLocationError("Tu navegador no permite obtener la ubicación. Pega un enlace de Google Maps.");
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -255,8 +287,8 @@ export default function CreateReportForm({
         setLocationError(null);
       },
       () => {
-        setError(
-          "No se pudo obtener la ubicación. Pega un enlace de Google Maps.",
+        setLocationError(
+          "No se pudo obtener la ubicación. Activa el GPS o pega un enlace de Google Maps.",
         );
       },
       { enableHighAccuracy: true, timeout: 10000 },
@@ -378,10 +410,14 @@ export default function CreateReportForm({
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (submittingRef.current) return; // no double submit
-    setError(null);
+    setSubmitError(null);
 
     if (!user) {
-      setError("Debes iniciar sesión para enviar un reporte");
+      setSubmitError({
+        title: "Inicia sesión",
+        message: "Debes iniciar sesión para enviar un reporte.",
+        canRetry: false,
+      });
       return;
     }
     const invalidCount = validateForm();
@@ -398,7 +434,11 @@ export default function CreateReportForm({
         ? "owner"
         : reportTeam?.members?.find((m) => m.userId === user.id)?.role;
     if (reportTeam && myRole === "viewer") {
-      setError("Tu rol en este equipo es de solo lectura.");
+      setSubmitError({
+        title: "No puedes enviar este reporte",
+        message: "Tu rol en este equipo es de solo lectura. Pide a un administrador que cambie tu rol.",
+        canRetry: false,
+      });
       return;
     }
 
@@ -510,13 +550,16 @@ export default function CreateReportForm({
       });
 
       if (failures.length > 0) {
-        const msg =
-          failures.length === 1
-            ? `No se pudo subir "${failures[0].name}". ${failures[0].message}`
-            : `No se pudieron subir ${failures.length} archivos. Pulsa "Reintentar" en cada uno o vuelve a enviar el reporte.`;
-        setError(`${msg} Tus datos y los archivos ya subidos se conservan.`);
-        showToast({ variant: "error", message: "El reporte aún no se envió", description: "Algunos archivos no se pudieron subir." });
-        focusFirstInvalidField(formRef.current);
+        setSubmitError({
+          title:
+            failures.length === 1
+              ? "No se pudo subir un archivo"
+              : `No se pudieron subir ${failures.length} archivos`,
+          message:
+            "El reporte aún no se envió. Tus datos y los archivos ya subidos se conservan; pulsa Reintentar para subir los que faltan.",
+          failures,
+          canRetry: true,
+        });
         return;
       }
 
@@ -541,8 +584,11 @@ export default function CreateReportForm({
             : err instanceof Error
               ? err.message
               : "No se pudo enviar el reporte.";
-      setError(`No se pudo enviar el reporte: ${message} Tus datos se conservan.`);
-      showToast({ variant: "error", message: "No se pudo enviar el reporte", description: message });
+      setSubmitError({
+        title: "No se pudo enviar el reporte",
+        message: `${message} Tus datos y archivos se conservan.`,
+        canRetry: code !== "permission-denied",
+      });
     } finally {
       submittingRef.current = false;
       setIsSubmitting(false);
@@ -568,12 +614,10 @@ export default function CreateReportForm({
     setLocationPhotos([]);
     setWorkFiles([]);
     setValidationErrors({});
-    setError(null);
+    setSubmitError(null);
     if (locationPhotoRef.current) locationPhotoRef.current.value = "";
     if (workEvidenceRef.current) workEvidenceRef.current.value = "";
   };
-
-
 
   const duration = formatDuration(arrivalTime, departureTime);
 
@@ -595,888 +639,601 @@ export default function CreateReportForm({
               : undefined,
     }));
 
-  const renderFileGrid = (
-    files: PendingFile[],
+  // ---- Small presentational helpers (keep markup compact) ----
+  const inputStyle = (invalid?: boolean): React.CSSProperties => ({
+    border: invalid ? "1px solid var(--text-error)" : "1px solid var(--border-input)",
+    backgroundColor: "var(--bg-input)",
+    color: "var(--text-primary)",
+  });
+  const inputClass =
+    "w-full h-11 px-3.5 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40 transition-shadow";
+
+  const fieldError = (key: string) =>
+    validationErrors[key] ? (
+      <p data-field-error className="text-xs mt-1 flex items-start gap-1" style={{ color: "var(--text-error)" }}>
+        <AlertCircle size={12} className="flex-shrink-0 mt-[1px]" />
+        {validationErrors[key]}
+      </p>
+    ) : null;
+
+  const label = (text: string, required?: boolean, hint?: string) => (
+    <label className="block text-xs font-medium mb-1.5" style={{ color: "var(--text-secondary)" }}>
+      {text}
+      {required && <span style={{ color: "var(--text-error)" }}> *</span>}
+      {hint && <span className="font-normal" style={{ color: "var(--text-tertiary)" }}> · {hint}</span>}
+    </label>
+  );
+
+  const section = (
+    step: number,
+    title: string,
+    Icon: React.ComponentType<{ size?: number }>,
+    children: React.ReactNode,
+    aside?: React.ReactNode,
+  ) => (
+    <section
+      className="rounded-2xl p-4 sm:p-5"
+      style={{ backgroundColor: "var(--bg-card)", border: "1px solid var(--border-color)" }}
+    >
+      <header className="flex items-center gap-2.5 mb-4">
+        <span
+          className="w-7 h-7 rounded-lg flex items-center justify-center flex-shrink-0"
+          style={{ backgroundColor: "var(--bg-secondary)", color: "var(--text-secondary)" }}
+          aria-hidden
+        >
+          <Icon size={15} />
+        </span>
+        <h2 className="text-sm font-semibold flex-1 min-w-0" style={{ color: "var(--text-primary)" }}>
+          <span className="sr-only">Paso {step}: </span>
+          {title}
+        </h2>
+        {aside}
+      </header>
+      {children}
+    </section>
+  );
+
+  // Single-choice chips (replace long selects; one tap to choose)
+  const chips = <T extends string>(
+    name: string,
+    options: T[],
+    labels: Record<T, string>,
+    value: T,
+    onChange: (v: T) => void,
+    invalid?: boolean,
+  ) => (
+    <div role="radiogroup" aria-label={name} className="flex flex-wrap gap-1.5">
+      {options.map((opt) => {
+        const active = value === opt;
+        return (
+          <button
+            key={opt}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            aria-invalid={invalid && !value ? true : undefined}
+            onClick={() => onChange(opt)}
+            className="h-9 px-3 rounded-full text-[13px] font-medium transition-colors active:scale-[0.98]"
+            style={
+              active
+                ? { backgroundColor: "var(--text-link)", color: "#fff", border: "1px solid transparent" }
+                : {
+                    backgroundColor: "var(--bg-secondary)",
+                    color: "var(--text-secondary)",
+                    border: `1px solid ${invalid ? "var(--text-error)" : "var(--border-color)"}`,
+                  }
+            }
+          >
+            {labels[opt]}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  // Evidence picker: phones/tablets → Galería / Cámara; computers → a
+  // compact drop zone (click or drag & drop). Previews right below.
+  const evidencePicker = (
     kind: "photo" | "work",
     errorKey: string,
-  ) => (
-    <>
-      {files.length > 0 && (
-        <div className="mt-3">
-          <PendingFilesGrid
-            items={toGridItems(files)}
-            onRemove={(id) => removePendingFile(kind, id)}
-            onRetry={() => void handleSubmit()}
+    files: PendingFile[],
+  ) => {
+    const invalid = !!validationErrors[errorKey];
+    const accept = kind === "photo" ? "image/*" : "image/*,video/*";
+    const inputRef = kind === "photo" ? locationPhotoRef : workEvidenceRef;
+    return (
+      <div data-field>
+        <input
+          ref={inputRef}
+          type="file"
+          accept={accept}
+          multiple
+          onChange={(e) => {
+            makePendingFiles(e.target.files, kind);
+            e.target.value = "";
+          }}
+          className="hidden"
+        />
+        {isTouch ? (
+          <div
+            className="rounded-xl"
+            style={invalid ? { outline: "1px dashed var(--text-error)", outlineOffset: 2 } : undefined}
+          >
+            <FilePickerButtons
+              onFiles={(picked) => makePendingFiles(picked, kind)}
+              allowDocuments={false}
+              allowVideos={kind === "work"}
+              disabled={isSubmitting}
+              heightClassName="h-11"
+            />
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const dropped = Array.from(e.dataTransfer.files).filter((f) =>
+                kind === "photo"
+                  ? f.type.startsWith("image/")
+                  : f.type.startsWith("image/") || f.type.startsWith("video/"),
+              );
+              makePendingFiles(dropped, kind);
+            }}
             disabled={isSubmitting}
-          />
-        </div>
-      )}
-      {validationErrors[errorKey] && (
-        <p data-field-error className="text-xs mt-1" style={{ color: "var(--text-error)" }}>
-          {validationErrors[errorKey]}
-        </p>
-      )}
-    </>
-  );
+            className="w-full h-14 rounded-xl border border-dashed flex items-center justify-center gap-2 text-sm transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            style={{
+              borderColor: invalid ? "var(--text-error)" : "var(--border-color)",
+              backgroundColor: "var(--bg-secondary)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            {kind === "photo" ? <Camera size={17} /> : <ImagePlus size={17} />}
+            <span className="font-medium">
+              {kind === "photo" ? "Añadir fotografías" : "Añadir fotos o videos"}
+            </span>
+            <span className="hidden sm:inline text-xs" style={{ color: "var(--text-tertiary)" }}>
+              · o arrástralos aquí
+            </span>
+          </button>
+        )}
+        {files.length > 0 && (
+          <div className="mt-2.5">
+            <PendingFilesGrid
+              items={toGridItems(files)}
+              onRemove={(id) => removePendingFile(kind, id)}
+              onRetry={() => void handleSubmit()}
+              disabled={isSubmitting}
+              columnsClassName="grid-cols-3 sm:grid-cols-5"
+            />
+          </div>
+        )}
+        {fieldError(errorKey)}
+      </div>
+    );
+  };
+
+  const totalFiles = locationPhotos.length + workFiles.length;
+  const uploadedFiles = [...locationPhotos, ...workFiles].filter((f) => f.evidence).length;
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 20 }}
+      initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      className="max-w-4xl mx-auto p-4 sm:p-6"
+      className="max-w-3xl mx-auto px-3 py-4 sm:p-6"
     >
-      <div className="mb-6">
-        <h1
-          className="text-2xl font-bold mb-2"
-          style={{ color: "var(--text-primary)" }}
-        >
-          Nuevo Reporte de Técnico
+      <div className="mb-4 sm:mb-5">
+        <h1 className="text-xl sm:text-2xl font-bold" style={{ color: "var(--text-primary)" }}>
+          Nuevo reporte técnico
         </h1>
-        <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
-          Completa todos los campos obligatorios marcados con *
+        <p className="text-sm mt-0.5" style={{ color: "var(--text-secondary)" }}>
+          {user?.name ? `${user.name} · ` : ""}Los campos con <span style={{ color: "var(--text-error)" }}>*</span> son obligatorios
         </p>
       </div>
 
-      {error && (
-        <div
-          className="mb-4 p-3 rounded-xl text-sm flex items-start gap-2"
-          style={{
-            backgroundColor: "var(--bg-error)",
-            color: "var(--text-error)",
-            border: "1px solid var(--border-color)",
-          }}
-        >
-          <AlertCircle size={16} className="flex-shrink-0 mt-0.5" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-6">
-        {/* Report Information */}
-        <div
-          className="p-4 rounded-xl"
-          style={{
-            backgroundColor: "var(--bg-card)",
-            border: "1px solid var(--border-color)",
-          }}
-        >
-          <h2
-            className="text-sm font-semibold uppercase tracking-wide mb-4"
-            style={{ color: "var(--text-tertiary)" }}
-          >
-            Información del Reporte
-          </h2>
-
-          {userTeams.length > 1 && (
-            <div className="mb-4">
-              <label
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Equipo del reporte *
-              </label>
-              <select
-                value={reportTeamId || ""}
-                onChange={(e) => setReportTeamId(e.target.value || undefined)}
-                className="w-full h-11 px-4 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                style={{
-                  border: "1px solid var(--border-input)",
-                  backgroundColor: "var(--bg-input)",
-                  color: "var(--text-primary)",
-                }}
-              >
-                {userTeams.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Fecha del servicio *
-              </label>
-              <input
-                type="date"
-                value={serviceDate}
-                onChange={(e) => { setServiceDate(e.target.value); clearFieldError("serviceDate"); }}
-                className="w-full h-11 px-4 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                style={{
-                  border: validationErrors.serviceDate
-                    ? "1px solid var(--text-error)"
-                    : "1px solid var(--border-input)",
-                  backgroundColor: "var(--bg-input)",
-                  color: "var(--text-primary)",
-                }}
-              />
-              {validationErrors.serviceDate && (
-                <p data-field-error
-                  className="text-xs mt-1"
-                  style={{ color: "var(--text-error)" }}
+      <form ref={formRef} onSubmit={handleSubmit} noValidate className="space-y-3 sm:space-y-4">
+        {/* 1 · Servicio */}
+        {section(
+          1,
+          "Servicio",
+          ClipboardList,
+          <div className="space-y-4">
+            {userTeams.length > 1 && (
+              <div data-field>
+                {label("Equipo del reporte", true)}
+                <select
+                  value={reportTeamId || ""}
+                  onChange={(e) => setReportTeamId(e.target.value || undefined)}
+                  className={inputClass}
+                  style={inputStyle()}
                 >
-                  {validationErrors.serviceDate}
-                </p>
+                  {userTeams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div data-field>
+                {label("Fecha", true)}
+                <input
+                  type="date"
+                  value={serviceDate}
+                  onChange={(e) => { setServiceDate(e.target.value); clearFieldError("serviceDate"); }}
+                  className={inputClass}
+                  style={inputStyle(!!validationErrors.serviceDate)}
+                />
+                {fieldError("serviceDate")}
+              </div>
+              <div data-field>
+                {label("Hora del reporte")}
+                <input
+                  type="time"
+                  step={60}
+                  value={reportTime}
+                  onChange={(e) => setReportTime(e.target.value)}
+                  className={inputClass}
+                  style={inputStyle()}
+                />
+              </div>
+            </div>
+
+            <div data-field>
+              {label("Tipo de trabajo", true)}
+              {chips(
+                "Tipo de trabajo",
+                SERVICE_TYPES,
+                SERVICE_TYPE_LABELS,
+                serviceType,
+                (v) => { setServiceType(v); clearFieldError("serviceType"); },
+                !!validationErrors.serviceType,
               )}
+              {fieldError("serviceType")}
             </div>
 
-            <div>
-              <label
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Técnico responsable
-              </label>
-              <input
-                type="text"
-                value={user?.name || ""}
-                disabled
-                className="w-full h-11 px-4 rounded-xl text-sm"
-                style={{
-                  border: "1px solid var(--border-input)",
-                  backgroundColor: "var(--bg-secondary)",
-                  color: "var(--text-tertiary)",
-                }}
-              />
-            </div>
+            {serviceType === "OTROS" && (
+              <div data-field>
+                {label("Describe el trabajo", true)}
+                <textarea
+                  value={serviceTypeOther}
+                  onChange={(e) => { setServiceTypeOther(e.target.value); clearFieldError("serviceTypeOther"); }}
+                  placeholder="¿Qué trabajo realizaste?"
+                  rows={2}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40 resize-none"
+                  style={inputStyle(!!validationErrors.serviceTypeOther)}
+                />
+                {fieldError("serviceTypeOther")}
+              </div>
+            )}
+          </div>,
+        )}
 
-            <div>
-              <label
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Hora del reporte
-              </label>
-              <input
-                type="time"
-                step={60}
-                value={reportTime}
-                onChange={(e) => setReportTime(e.target.value)}
-                className="w-full h-11 px-4 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                style={{
-                  border: "1px solid var(--border-input)",
-                  backgroundColor: "var(--bg-input)",
-                  color: "var(--text-primary)",
-                }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Client Information */}
-        <div
-          className="p-4 rounded-xl"
-          style={{
-            backgroundColor: "var(--bg-card)",
-            border: "1px solid var(--border-color)",
-          }}
-        >
-          <h2
-            className="text-sm font-semibold uppercase tracking-wide mb-4"
-            style={{ color: "var(--text-tertiary)" }}
-          >
-            Información del Cliente
-          </h2>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Nombre o código del cliente *
-              </label>
+        {/* 2 · Cliente */}
+        {section(
+          2,
+          "Cliente",
+          UserRound,
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div data-field>
+              {label("Nombre o código", true)}
               <input
                 type="text"
                 value={clientName}
                 onChange={(e) => { setClientName(e.target.value); clearFieldError("clientName"); }}
                 placeholder="Nombre del cliente"
-                className="w-full h-11 px-4 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                style={{
-                  border: validationErrors.clientName
-                    ? "1px solid var(--text-error)"
-                    : "1px solid var(--border-input)",
-                  backgroundColor: "var(--bg-input)",
-                  color: "var(--text-primary)",
-                }}
+                autoComplete="off"
+                className={inputClass}
+                style={inputStyle(!!validationErrors.clientName)}
               />
-              {validationErrors.clientName && (
-                <p data-field-error
-                  className="text-xs mt-1"
-                  style={{ color: "var(--text-error)" }}
-                >
-                  {validationErrors.clientName}
-                </p>
-              )}
+              {fieldError("clientName")}
             </div>
-
-            <div>
-              <label
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Teléfono *
-              </label>
+            <div data-field>
+              {label("Teléfono", true)}
               <input
                 type="tel"
                 inputMode="tel"
                 value={clientPhone}
                 onChange={(e) => { setClientPhone(e.target.value); clearFieldError("clientPhone"); }}
-                placeholder="Teléfono del cliente"
-                className="w-full h-11 px-4 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                style={{
-                  border: validationErrors.clientPhone
-                    ? "1px solid var(--text-error)"
-                    : "1px solid var(--border-input)",
-                  backgroundColor: "var(--bg-input)",
-                  color: "var(--text-primary)",
-                }}
+                placeholder="809 000 0000"
+                className={inputClass}
+                style={inputStyle(!!validationErrors.clientPhone)}
               />
-              {validationErrors.clientPhone && (
-                <p data-field-error
-                  className="text-xs mt-1"
-                  style={{ color: "var(--text-error)" }}
-                >
-                  {validationErrors.clientPhone}
-                </p>
-              )}
+              {fieldError("clientPhone")}
             </div>
-          </div>
+          </div>,
+        )}
 
-          <div className="mt-4">
-            <label
-              className="block text-xs font-medium mb-1.5"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              Fotografías del lugar *
-            </label>
-            <input
-              ref={locationPhotoRef}
-              type="file"
-              accept="image/*"
-              multiple
-              onChange={(e) => {
-                makePendingFiles(e.target.files, "photo");
-                e.target.value = "";
-              }}
-              className="hidden"
-            />
-            {isTouch ? (
-              <div
-                className="rounded-xl"
-                style={
-                  validationErrors.locationPhotos
-                    ? { outline: "1px dashed var(--text-error)", outlineOffset: 2 }
-                    : undefined
-                }
-              >
-                <FilePickerButtons
-                  onFiles={(picked) => makePendingFiles(picked, "photo")}
-                  allowDocuments={false}
-                  allowVideos={false}
-                  disabled={isSubmitting}
-                  heightClassName="h-12"
+        {/* 3 · Horario y cobro */}
+        {section(
+          3,
+          "Horario y cobro",
+          Clock,
+          <>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div data-field>
+                {label("Llegada", true)}
+                <input
+                  type="time"
+                  step={60}
+                  value={arrivalTime}
+                  onChange={(e) => { setArrivalTime(e.target.value); clearFieldError("arrivalTime"); }}
+                  className={inputClass}
+                  style={inputStyle(!!validationErrors.arrivalTime)}
+                />
+                {fieldError("arrivalTime")}
+              </div>
+              <div data-field>
+                {label("Salida", true)}
+                <input
+                  type="time"
+                  step={60}
+                  value={departureTime}
+                  onChange={(e) => { setDepartureTime(e.target.value); clearFieldError("departureTime"); }}
+                  className={inputClass}
+                  style={inputStyle(!!validationErrors.departureTime)}
+                />
+                {fieldError("departureTime")}
+              </div>
+              <div data-field className="col-span-2 sm:col-span-1">
+                {label("Monto cobrado", false, "opcional")}
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  value={amountCharged}
+                  onChange={(e) => setAmountCharged(e.target.value)}
+                  placeholder="0.00"
+                  step="0.01"
+                  min="0"
+                  className={inputClass}
+                  style={inputStyle()}
                 />
               </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => locationPhotoRef.current?.click()}
-                className="w-full h-28 rounded-xl border-2 border-dashed flex flex-col items-center justify-center gap-2 transition-colors"
-                style={{
-                  borderColor: validationErrors.locationPhotos
-                    ? "var(--text-error)"
-                    : "var(--border-color)",
-                  backgroundColor: "var(--bg-secondary)",
-                }}
-              >
-                <Camera size={24} style={{ color: "var(--text-tertiary)" }} />
-                <span
-                  className="text-sm"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  Añadir fotografías del lugar
-                </span>
-                <span
-                  className="text-xs"
-                  style={{ color: "var(--text-tertiary)" }}
-                >
-                  Puedes seleccionar varias imágenes
-                </span>
-              </button>
-            )}
-            {renderFileGrid(locationPhotos, "photo", "locationPhotos")}
-          </div>
-        </div>
-
-        {/* Work Details */}
-        <div
-          className="p-4 rounded-xl"
-          style={{
-            backgroundColor: "var(--bg-card)",
-            border: "1px solid var(--border-color)",
-          }}
-        >
-          <h2
-            className="text-sm font-semibold uppercase tracking-wide mb-4"
-            style={{ color: "var(--text-tertiary)" }}
-          >
-            Trabajo Realizado
-          </h2>
-
-          <div>
-            <label
-              className="block text-xs font-medium mb-1.5"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              Tipo de servicio *
-            </label>
-            <select
-              value={serviceType}
-              onChange={(e) => { setServiceType(e.target.value as ServiceType); clearFieldError("serviceType"); }}
-              className="w-full h-11 px-4 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-              style={{
-                border: validationErrors.serviceType
-                  ? "1px solid var(--text-error)"
-                  : "1px solid var(--border-input)",
-                backgroundColor: "var(--bg-input)",
-                color: "var(--text-primary)",
-              }}
-            >
-              {SERVICE_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {type.replace(/_/g, " ")}
-                </option>
-              ))}
-            </select>
-            {validationErrors.serviceType && (
-              <p data-field-error
-                className="text-xs mt-1"
-                style={{ color: "var(--text-error)" }}
-              >
-                {validationErrors.serviceType}
+            </div>
+            {duration && (
+              <p className="text-xs mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full" style={{ backgroundColor: "var(--bg-secondary)", color: "var(--text-secondary)" }}>
+                <Clock size={12} /> Duración: {duration}
               </p>
             )}
-          </div>
+          </>,
+        )}
 
-          {serviceType === "OTROS" && (
-            <div className="mt-4">
-              <label
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Descripción del trabajo *
-              </label>
-              <textarea
-                value={serviceTypeOther}
-                onChange={(e) => { setServiceTypeOther(e.target.value); clearFieldError("serviceTypeOther"); }}
-                placeholder="Describe el tipo de trabajo realizado"
-                rows={3}
-                className="w-full px-4 py-3 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40 resize-none"
-                style={{
-                  border: validationErrors.serviceTypeOther
-                    ? "1px solid var(--text-error)"
-                    : "1px solid var(--border-input)",
-                  backgroundColor: "var(--bg-input)",
-                  color: "var(--text-primary)",
-                }}
-              />
-              {validationErrors.serviceTypeOther && (
-                <p data-field-error
-                  className="text-xs mt-1"
-                  style={{ color: "var(--text-error)" }}
-                >
-                  {validationErrors.serviceTypeOther}
-                </p>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Schedule and Charge */}
-        <div
-          className="p-4 rounded-xl"
-          style={{
-            backgroundColor: "var(--bg-card)",
-            border: "1px solid var(--border-color)",
-          }}
-        >
-          <h2
-            className="text-sm font-semibold uppercase tracking-wide mb-4"
-            style={{ color: "var(--text-tertiary)" }}
-          >
-            Horario y Cobro
-          </h2>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Hora de llegada *
-              </label>
-              <input
-                type="time"
-                step={60}
-                value={arrivalTime}
-                onChange={(e) => { setArrivalTime(e.target.value); clearFieldError("arrivalTime"); }}
-                className="w-full h-11 px-4 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                style={{
-                  border: validationErrors.arrivalTime
-                    ? "1px solid var(--text-error)"
-                    : "1px solid var(--border-input)",
-                  backgroundColor: "var(--bg-input)",
-                  color: "var(--text-primary)",
-                }}
-              />
-              {validationErrors.arrivalTime && (
-                <p data-field-error
-                  className="text-xs mt-1"
-                  style={{ color: "var(--text-error)" }}
-                >
-                  {validationErrors.arrivalTime}
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Hora de salida *
-              </label>
-              <input
-                type="time"
-                step={60}
-                value={departureTime}
-                onChange={(e) => { setDepartureTime(e.target.value); clearFieldError("departureTime"); }}
-                className="w-full h-11 px-4 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                style={{
-                  border: validationErrors.departureTime
-                    ? "1px solid var(--text-error)"
-                    : "1px solid var(--border-input)",
-                  backgroundColor: "var(--bg-input)",
-                  color: "var(--text-primary)",
-                }}
-              />
-              {validationErrors.departureTime && (
-                <p data-field-error
-                  className="text-xs mt-1"
-                  style={{ color: "var(--text-error)" }}
-                >
-                  {validationErrors.departureTime}
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Monto cobrado (opcional)
-              </label>
-              <input
-                type="number"
-                inputMode="decimal"
-                value={amountCharged}
-                onChange={(e) => setAmountCharged(e.target.value)}
-                placeholder="0.00"
-                step="0.01"
-                min="0"
-                className="w-full h-11 px-4 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                style={{
-                  border: "1px solid var(--border-input)",
-                  backgroundColor: "var(--bg-input)",
-                  color: "var(--text-primary)",
-                }}
-              />
-            </div>
-          </div>
-
-          {duration && (
-            <p
-              className="text-xs mt-2"
-              style={{ color: "var(--text-tertiary)" }}
-            >
-              Duración estimada del servicio: {duration}
-            </p>
-          )}
-        </div>
-
-        {/* Location and Evidence */}
-        <div
-          className="p-4 rounded-xl"
-          style={{
-            backgroundColor: "var(--bg-card)",
-            border: "1px solid var(--border-color)",
-          }}
-        >
-          <h2
-            className="text-sm font-semibold uppercase tracking-wide mb-4"
-            style={{ color: "var(--text-tertiary)" }}
-          >
-            Ubicación y Evidencias
-          </h2>
-
-          <div>
-            <label
-              className="block text-xs font-medium mb-1.5"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              Ubicación del servicio{" "}
-              <span style={{ color: "var(--text-tertiary)" }}>
-                (enlace de Google Maps o coordenadas)
-              </span>
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={locationGPS}
-                onChange={(e) => {
-                  setLocationGPS(e.target.value);
-                  setLocationError(null);
-                  clearFieldError("locationGPS");
-                }}
-                placeholder="https://maps.app.goo.gl/... o 18.4861,-69.9312"
-                className="flex-1 h-11 px-4 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                style={{
-                  border: validationErrors.locationGPS
-                    ? "1px solid var(--text-error)"
-                    : "1px solid var(--border-input)",
-                  backgroundColor: "var(--bg-input)",
-                  color: "var(--text-primary)",
-                }}
-              />
-              <button
-                type="button"
-                onClick={getCurrentLocation}
-                className="h-11 px-4 rounded-xl flex items-center gap-2 text-sm font-medium transition-colors"
-                style={{
-                  backgroundColor: "var(--bg-secondary)",
-                  color: "var(--text-secondary)",
-                  border: "1px solid var(--border-color)",
-                }}
-              >
-                <MapPin size={16} />
-                GPS
-              </button>
-            </div>
-            {locationGPS.trim() && !mapsUrl && (
-              <p
-                className="text-xs mt-1"
-                style={{ color: "var(--text-error)" }}
-              >
-                {locationError ||
-                  "Ingresa un enlace válido de Google Maps o coordenadas"}
-              </p>
-            )}
-            {mapsUrl && (
-              <a
-                href={mapsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs mt-1.5 font-medium"
-                style={{ color: "var(--text-link)" }}
-              >
-                <ExternalLink size={12} />
-                Abrir ubicación en Google Maps
-              </a>
-            )}
-            {validationErrors.locationGPS && (
-              <p data-field-error
-                className="text-xs mt-1"
-                style={{ color: "var(--text-error)" }}
-              >
-                {validationErrors.locationGPS}
-              </p>
-            )}
-          </div>
-
-          <div className="mt-4">
-            <label
-              className="block text-xs font-medium mb-1.5"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              Fotografías y videos del trabajo realizado *
-            </label>
-            <input
-              ref={workEvidenceRef}
-              type="file"
-              accept="image/*,video/*"
-              multiple
-              onChange={(e) => {
-                makePendingFiles(e.target.files, "work");
-                e.target.value = "";
-              }}
-              className="hidden"
-            />
-            {isTouch ? (
-              <div
-                className="rounded-xl"
-                style={
-                  validationErrors.workEvidence
-                    ? { outline: "1px dashed var(--text-error)", outlineOffset: 2 }
-                    : undefined
-                }
-              >
-                <FilePickerButtons
-                  onFiles={(picked) => makePendingFiles(picked, "work")}
-                  allowDocuments={false}
-                  allowVideos={true}
-                  disabled={isSubmitting}
-                  heightClassName="h-12"
+        {/* 4 · Ubicación y fotos del lugar */}
+        {section(
+          4,
+          "Ubicación",
+          MapPin,
+          <div className="space-y-4">
+            <div data-field>
+              {label("Enlace de Google Maps o coordenadas", false, "opcional")}
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={locationGPS}
+                  onChange={(e) => {
+                    setLocationGPS(e.target.value);
+                    setLocationError(null);
+                    clearFieldError("locationGPS");
+                  }}
+                  placeholder="https://maps.app.goo.gl/…"
+                  className={`${inputClass} flex-1 min-w-0`}
+                  style={inputStyle(!!validationErrors.locationGPS)}
                 />
+                <button
+                  type="button"
+                  onClick={getCurrentLocation}
+                  className="h-11 px-3.5 rounded-xl flex items-center gap-1.5 text-sm font-medium flex-shrink-0 transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{
+                    backgroundColor: "var(--bg-secondary)",
+                    color: "var(--text-link)",
+                    border: "1px solid var(--border-color)",
+                  }}
+                >
+                  <LocateFixed size={16} />
+                  <span>Mi ubicación</span>
+                </button>
               </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => workEvidenceRef.current?.click()}
-                className="w-full h-28 rounded-xl border-2 border-dashed flex flex-col items-center justify-center gap-2 transition-colors"
-                style={{
-                  borderColor: validationErrors.workEvidence
-                    ? "var(--text-error)"
-                    : "var(--border-color)",
-                  backgroundColor: "var(--bg-secondary)",
-                }}
-              >
-                <Upload size={24} style={{ color: "var(--text-tertiary)" }} />
-                <span
-                  className="text-sm"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  Añadir fotos y videos del trabajo
-                </span>
-                <span
-                  className="text-xs"
-                  style={{ color: "var(--text-tertiary)" }}
-                >
-                  Puedes seleccionar varios archivos
-                </span>
-              </button>
-            )}
-            {renderFileGrid(workFiles, "work", "workEvidence")}
-          </div>
-        </div>
-
-        {/* Result and Declaration */}
-        <div
-          className="p-4 rounded-xl"
-          style={{
-            backgroundColor: "var(--bg-card)",
-            border: "1px solid var(--border-color)",
-          }}
-        >
-          <h2
-            className="text-sm font-semibold uppercase tracking-wide mb-4"
-            style={{ color: "var(--text-tertiary)" }}
-          >
-            Resultado y Declaración
-          </h2>
-
-          <div>
-            <label
-              className="block text-xs font-medium mb-1.5"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              Resultado *
-            </label>
-            <select
-              value={result}
-              onChange={(e) => { setResult(e.target.value as ReportResult); clearFieldError("result"); }}
-              className="w-full h-11 px-4 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-              style={{
-                border: validationErrors.result
-                  ? "1px solid var(--text-error)"
-                  : "1px solid var(--border-input)",
-                backgroundColor: "var(--bg-input)",
-                color: "var(--text-primary)",
-              }}
-            >
-              {RESULTS.map((r) => (
-                <option key={r} value={r}>
-                  {r.replace(/_/g, " ")}
-                </option>
-              ))}
-            </select>
-            {validationErrors.result && (
-              <p data-field-error
-                className="text-xs mt-1"
-                style={{ color: "var(--text-error)" }}
-              >
-                {validationErrors.result}
-              </p>
-            )}
-          </div>
-
-          {result === "OTROS" && (
-            <div className="mt-4">
-              <label
-                className="block text-xs font-medium mb-1.5"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                Descripción del resultado *
-              </label>
-              <textarea
-                value={resultOther}
-                onChange={(e) => { setResultOther(e.target.value); clearFieldError("resultOther"); }}
-                placeholder="Describe el resultado del trabajo"
-                rows={3}
-                className="w-full px-4 py-3 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40 resize-none"
-                style={{
-                  border: validationErrors.resultOther
-                    ? "1px solid var(--text-error)"
-                    : "1px solid var(--border-input)",
-                  backgroundColor: "var(--bg-input)",
-                  color: "var(--text-primary)",
-                }}
-              />
-              {validationErrors.resultOther && (
-                <p data-field-error
-                  className="text-xs mt-1"
-                  style={{ color: "var(--text-error)" }}
-                >
-                  {validationErrors.resultOther}
+              {locationError && (
+                <p className="text-xs mt-1" style={{ color: "var(--text-error)" }}>
+                  {locationError}
                 </p>
               )}
+              {!locationError && !validationErrors.locationGPS && locationGPS.trim() && !mapsUrl && (
+                <p className="text-xs mt-1" style={{ color: "var(--text-error)" }}>
+                  Ingresa un enlace válido de Google Maps o coordenadas
+                </p>
+              )}
+              {mapsUrl && (
+                <a
+                  href={mapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs mt-1.5 font-medium"
+                  style={{ color: "var(--text-link)" }}
+                >
+                  <ExternalLink size={12} />
+                  Abrir en Google Maps
+                </a>
+              )}
+              {fieldError("locationGPS")}
             </div>
-          )}
 
-          <div className="mt-4">
+            <div>
+              {label("Fotografías del lugar", true)}
+              {evidencePicker("photo", "locationPhotos", locationPhotos)}
+            </div>
+          </div>,
+        )}
+
+        {/* 5 · Evidencias del trabajo */}
+        {section(
+          5,
+          "Evidencias del trabajo",
+          ImagePlus,
+          <div>
+            {label("Fotos y videos del trabajo realizado", true)}
+            {evidencePicker("work", "workEvidence", workFiles)}
+          </div>,
+          workFiles.length > 0 ? (
+            <span className="text-xs" style={{ color: "var(--text-tertiary)" }}>
+              {workFiles.length} {workFiles.length === 1 ? "archivo" : "archivos"}
+            </span>
+          ) : undefined,
+        )}
+
+        {/* 6 · Resultado */}
+        {section(
+          6,
+          "Resultado",
+          CheckCircle2,
+          <div className="space-y-4">
+            <div data-field>
+              {chips(
+                "Resultado",
+                RESULTS,
+                RESULT_LABELS,
+                result,
+                (v) => { setResult(v); clearFieldError("result"); },
+                !!validationErrors.result,
+              )}
+              {fieldError("result")}
+            </div>
+
+            {result === "OTROS" && (
+              <div data-field>
+                {label("Describe el resultado", true)}
+                <textarea
+                  value={resultOther}
+                  onChange={(e) => { setResultOther(e.target.value); clearFieldError("resultOther"); }}
+                  placeholder="¿Cómo terminó el servicio?"
+                  rows={2}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/40 resize-none"
+                  style={inputStyle(!!validationErrors.resultOther)}
+                />
+                {fieldError("resultOther")}
+              </div>
+            )}
+
+            {/* Optional task link */}
+            <div data-field>
+              {label("Tarea vinculada", false, "opcional")}
+              {linkedTask ? (
+                <div
+                  className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl"
+                  style={{ backgroundColor: "var(--bg-secondary)", border: "1px solid var(--border-color)" }}
+                >
+                  <div className="min-w-0 flex items-center gap-2">
+                    <Link2 size={15} className="flex-shrink-0" style={{ color: "var(--text-tertiary)" }} />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium truncate" style={{ color: "var(--text-primary)" }}>
+                        {linkedTask.title}
+                      </p>
+                      <p className="text-xs truncate" style={{ color: "var(--text-tertiary)" }}>
+                        {linkedTask.listName || "Tarea de Tasklyn"}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLinkedTask(undefined)}
+                    className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 hover:bg-[var(--bg-hover)]"
+                    style={{ color: "var(--text-secondary)" }}
+                    aria-label="Quitar tarea vinculada"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowTaskPicker(true)}
+                  className="w-full h-11 rounded-xl flex items-center justify-center gap-2 text-sm font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{
+                    backgroundColor: "var(--bg-secondary)",
+                    color: "var(--text-link)",
+                    border: "1px solid var(--border-color)",
+                  }}
+                >
+                  <Link2 size={15} />
+                  Vincular a una tarea
+                </button>
+              )}
+            </div>
+          </div>,
+        )}
+
+        {/* Declaration + actions */}
+        <div
+          className="rounded-2xl p-4 sm:p-5 space-y-4"
+          style={{ backgroundColor: "var(--bg-card)", border: "1px solid var(--border-color)" }}
+        >
+          <div data-field>
             <label className="flex items-start gap-3 cursor-pointer">
               <input
                 type="checkbox"
                 checked={declarationConfirmed}
                 onChange={(e) => { setDeclarationConfirmed(e.target.checked); clearFieldError("declaration"); }}
-                className="mt-1 w-4 h-4 rounded"
+                className="mt-0.5 w-5 h-5 rounded flex-shrink-0"
                 style={{ accentColor: "var(--text-link)" }}
+                aria-invalid={validationErrors.declaration ? true : undefined}
               />
-              <span
-                className="text-sm leading-relaxed"
-                style={{ color: "var(--text-primary)" }}
-              >
-                Declaro que la información suministrada corresponde al trabajo
-                realizado y que las evidencias adjuntas corresponden a los
-                servicios reportados *
+              <span className="text-sm leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+                Declaro que la información y las evidencias adjuntas corresponden al
+                trabajo realizado. <span style={{ color: "var(--text-error)" }}>*</span>
               </span>
             </label>
-            {validationErrors.declaration && (
-              <p data-field-error
-                className="text-xs mt-1"
-                style={{ color: "var(--text-error)" }}
+            {fieldError("declaration")}
+          </div>
+
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
+            {onCancel && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="lg"
+                onClick={onCancel}
+                disabled={isSubmitting}
+                className="w-full sm:w-auto"
               >
-                {validationErrors.declaration}
-              </p>
+                Cancelar
+              </Button>
             )}
+            <Button
+              type="submit"
+              size="lg"
+              disabled={isSubmitting}
+              className="w-full sm:w-auto sm:min-w-[180px]"
+              icon={isSubmitting ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+            >
+              {isSubmitting
+                ? totalFiles > 0
+                  ? `Subiendo ${uploadedFiles}/${totalFiles}…`
+                  : "Enviando…"
+                : "Enviar reporte"}
+            </Button>
           </div>
         </div>
-
-        {/* Optional Task Linking */}
-        <div
-          className="p-4 rounded-xl"
-          style={{
-            backgroundColor: "var(--bg-card)",
-            border: "1px solid var(--border-color)",
-          }}
-        >
-          <h2
-            className="text-sm font-semibold uppercase tracking-wide mb-4"
-            style={{ color: "var(--text-tertiary)" }}
-          >
-            Vinculación Opcional
-          </h2>
-
-          {linkedTask ? (
-            <div
-              className="flex items-center justify-between gap-3 p-3 rounded-xl"
-              style={{ backgroundColor: "var(--bg-secondary)" }}
-            >
-              <div className="min-w-0">
-                <p
-                  className="text-sm font-medium truncate"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {linkedTask.title}
-                </p>
-                <p
-                  className="text-xs"
-                  style={{ color: "var(--text-tertiary)" }}
-                >
-                  {linkedTask.listName || "Tarea de Tasklyn"}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setLinkedTask(undefined)}
-                className="h-9 px-3 rounded-lg flex items-center gap-1.5 text-xs font-medium flex-shrink-0"
-                style={{
-                  color: "var(--text-error)",
-                  border: "1px solid var(--border-color)",
-                }}
-              >
-                <X size={14} />
-                Quitar
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowTaskPicker(true)}
-              className="w-full h-12 rounded-xl flex items-center justify-center gap-2 text-sm font-medium transition-colors"
-              style={{
-                backgroundColor: "var(--bg-secondary)",
-                color: "var(--text-link)",
-                border: "1px solid var(--border-color)",
-              }}
-            >
-              <Link2 size={16} />
-              Seleccionar tarea de Tasklyn
-            </button>
-          )}
-          <p
-            className="text-xs mt-2"
-            style={{ color: "var(--text-tertiary)" }}
-          >
-            Opcional: vincula este reporte a una tarea existente para seguir su
-            avance desde el panel de la tarea.
-          </p>
-        </div>
-
-        {/* Actions */}
-        <div
-          className="flex items-center justify-end gap-3 pt-4 border-t"
-          style={{ borderColor: "var(--border-color)" }}
-        >
-          {onCancel && (
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={onCancel}
-              disabled={isSubmitting}
-            >
-              Cancelar
-            </Button>
-          )}
-          <Button
-            type="submit"
-            disabled={isSubmitting}
-            icon={
-              isSubmitting ? (
-                <Loader2 size={16} className="animate-spin" />
-              ) : undefined
-            }
-          >
-            {isSubmitting ? "Enviando..." : "Enviar Reporte"}
-          </Button>
-        </div>
       </form>
+
+      <UploadErrorDialog
+        isOpen={!!submitError}
+        title={submitError?.title}
+        message={submitError?.message}
+        failures={submitError?.failures}
+        retrying={isSubmitting}
+        onClose={() => setSubmitError(null)}
+        onRetry={
+          submitError?.canRetry
+            ? () => {
+                setSubmitError(null);
+                void handleSubmit();
+              }
+            : undefined
+        }
+      />
 
       {/* Task picker modal */}
       <AnimatePresence>

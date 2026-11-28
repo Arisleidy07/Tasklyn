@@ -550,13 +550,13 @@ function DayView({ day, tasks, onTaskClick }: DayViewProps) {
 
   const noTimeTasks = tasks.filter((t) => !t.dueTime);
 
-  const TimeSection = ({
+  const renderTimeSection = ({
     title,
     icon: Icon,
     sectionTasks,
   }: {
     title: string;
-    icon: any;
+    icon: React.ElementType;
     sectionTasks: Task[];
   }) => (
     <div className="mb-6">
@@ -673,21 +673,9 @@ function DayView({ day, tasks, onTaskClick }: DayViewProps) {
 
   return (
     <div className="max-w-2xl mx-auto">
-      <TimeSection
-        title="Mañana"
-        icon={CalendarIcon}
-        sectionTasks={morningTasks}
-      />
-      <TimeSection
-        title="Tarde"
-        icon={CalendarIcon}
-        sectionTasks={afternoonTasks}
-      />
-      <TimeSection
-        title="Noche"
-        icon={CalendarIcon}
-        sectionTasks={eveningTasks}
-      />
+      {renderTimeSection({ title: "Mañana", icon: CalendarIcon, sectionTasks: morningTasks })}
+      {renderTimeSection({ title: "Tarde", icon: CalendarIcon, sectionTasks: afternoonTasks })}
+      {renderTimeSection({ title: "Noche", icon: CalendarIcon, sectionTasks: eveningTasks })}
 
       {noTimeTasks.length > 0 && (
         <div

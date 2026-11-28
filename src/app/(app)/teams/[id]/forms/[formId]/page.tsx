@@ -8,6 +8,7 @@ import { useFormStore } from "@/stores/formStore";
 import { uploadFormResponseFile } from "@/lib/storage";
 import FilePickerButtons from "@/components/attachments/FilePickerButtons";
 import PendingFilesGrid from "@/components/attachments/PendingFilesGrid";
+import UploadErrorDialog, { type UploadFailure } from "@/components/ui/UploadErrorDialog";
 import {
   focusFirstInvalidField,
   notifyInvalidFields,
@@ -102,6 +103,13 @@ export default function FormPreviewPage() {
   >({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState(false);
+  // Submit / upload failures → modal (never on top of the previews)
+  const [submitError, setSubmitError] = useState<{
+    title: string;
+    message: string;
+    failures?: UploadFailure[];
+    canRetry: boolean;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const questionRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -208,6 +216,7 @@ export default function FormPreviewPage() {
     submittingRef.current = true;
     setLoading(true);
     setErrors({});
+    setSubmitError(null);
 
     const patchFile = (qid: string, id: string, update: Partial<PendingFormFile>) =>
       setFileAnswers((prev) => ({
@@ -221,7 +230,7 @@ export default function FormPreviewPage() {
       // state updates are asynchronous).
       const responseFiles: ResponseFile[] = [];
       const namesByQuestion: Record<string, string[]> = {};
-      const failures: string[] = [];
+      const failures: UploadFailure[] = [];
       const fileQuestionIds = currentForm.questions
         .filter((q) => FILE_QUESTION_TYPES.has(q.type))
         .map((q) => q.id);
@@ -244,7 +253,7 @@ export default function FormPreviewPage() {
                   : item.file.type.startsWith("image/")
                     ? "No se pudo subir esta fotografía. Inténtalo nuevamente."
                     : "No se pudo subir este archivo. Inténtalo nuevamente.";
-              failures.push(message);
+              failures.push({ name: item.file.name, message });
               patchFile(qid, item.id, { uploading: false, error: message });
               continue;
             }
@@ -264,14 +273,16 @@ export default function FormPreviewPage() {
       }
 
       if (failures.length > 0) {
-        setErrors({
-          __form:
+        setSubmitError({
+          title:
             failures.length === 1
-              ? failures[0]
-              : `No se pudieron subir ${failures.length} archivos. Pulsa “Reintentar” en cada uno.`,
+              ? "No se pudo subir un archivo"
+              : `No se pudieron subir ${failures.length} archivos`,
+          message:
+            "La respuesta aún no se envió. Tus respuestas y los archivos ya subidos se conservan; pulsa Reintentar para subir los que faltan.",
+          failures,
+          canRetry: true,
         });
-        showToast({ variant: "error", message: "La respuesta aún no se envió", description: "Algunos archivos no se pudieron subir." });
-        focusFirstInvalidField();
         return;
       }
 
@@ -299,8 +310,11 @@ export default function FormPreviewPage() {
           : err instanceof Error
             ? err.message
             : "No se pudo enviar la respuesta";
-      setErrors({ __form: msg });
-      showToast({ variant: "error", message: "No se pudo enviar la respuesta", description: msg });
+      setSubmitError({
+        title: "No se pudo enviar la respuesta",
+        message: `${msg} Tus respuestas y archivos se conservan.`,
+        canRetry: code !== "permission-denied",
+      });
     } finally {
       submittingRef.current = false;
       setLoading(false);
@@ -719,28 +733,6 @@ export default function FormPreviewPage() {
             </div>
           )}
 
-          {/* Submit-level error (e.g. storage failure) */}
-          {errors.__form && (
-            <div
-              className="p-4 rounded-xl flex items-start gap-3"
-              style={{
-                backgroundColor: "var(--bg-error, #fef2f2)",
-                border: "1px solid #fecaca",
-              }}
-            >
-              <AlertCircle size={18} style={{ color: "#dc2626" }} className="mt-0.5" />
-              <div>
-                <p className="text-sm font-medium" style={{ color: "#dc2626" }}>
-                  No se pudo enviar la respuesta
-                </p>
-                <p className="text-xs mt-1" style={{ color: "#b91c1c" }}>
-                  {errors.__form} Tus respuestas y archivos siguen guardados; puedes
-                  intentarlo de nuevo.
-                </p>
-              </div>
-            </div>
-          )}
-
           {/* Questions */}
           {currentForm?.questions.map((question, index) => (
             <motion.div
@@ -800,6 +792,15 @@ export default function FormPreviewPage() {
           )}
         </motion.div>
       </div>
+      <UploadErrorDialog
+        isOpen={!!submitError}
+        title={submitError?.title}
+        message={submitError?.message}
+        failures={submitError?.failures}
+        retrying={loading}
+        onClose={() => setSubmitError(null)}
+        onRetry={submitError?.canRetry ? () => void handleSubmit() : undefined}
+      />
     </div>
   );
 }
