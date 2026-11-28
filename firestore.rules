@@ -257,13 +257,21 @@ service cloud.firestore {
           !isViewerScopedTask(taskId);
         // The uploader completes their own metadata after the Storage
         // upload ("uploading" -> "complete"); ownership can't change.
-        allow update: if isAuth() &&
-          resource.data.uploadedBy == uid() &&
-          request.resource.data.uploadedBy == uid() &&
-          !isViewerScopedTask(taskId);
-        allow delete: if isAuth() &&
-          resource.data.uploadedBy == uid() &&
-          !isViewerScopedTask(taskId);
+        // Anyone who can edit the task may also mark a file for deletion
+        // (status "deleting" + deletedBy = self, nothing else). Storage
+        // rules only allow deleting the object of a doc marked this way by
+        // the same user, so the permission check lives here.
+        allow update: if isAuth() && !isViewerScopedTask(taskId) && (
+          (resource.data.uploadedBy == uid() &&
+            request.resource.data.uploadedBy == uid()) ||
+          (canAccessTaskFiles(taskId) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'deletedBy']) &&
+            request.resource.data.status == 'deleting' &&
+            request.resource.data.deletedBy == uid())
+        );
+        allow delete: if isAuth() && !isViewerScopedTask(taskId) && (
+          resource.data.uploadedBy == uid() || canAccessTaskFiles(taskId)
+        );
       }
     }
 

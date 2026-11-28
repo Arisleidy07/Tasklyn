@@ -27,6 +27,7 @@ import {
   doc,
   setDoc,
   updateDoc,
+  deleteDoc,
 } from "firebase/firestore";
 import {
   getStorage,
@@ -34,6 +35,7 @@ import {
   ref,
   uploadBytes,
   getBytes,
+  deleteObject,
 } from "firebase/storage";
 
 const PROJECT = process.env.GCLOUD_PROJECT || "demo-tasklyn";
@@ -248,6 +250,77 @@ test("adjunto legado (ruta antigua): miembros de la lista leen, ajeno no, nadie 
   assert.equal(await read("listGuest", "tasks/personalTask/attachments/old.jpg"), "allow");
   assert.equal(await upload("owner", "tasks/personalTask/attachments/new-legacy.jpg"), "deny");
   assert.equal(await read("outsider", "tasks/personalTask/attachments/old.jpg"), "deny");
+});
+
+// Real app delete flow: Storage object first, then the metadata doc.
+async function removeAttachment(name, taskId, id, uploader) {
+  const { db, storage } = await session(name);
+  if (uploader && uploader !== name) {
+    try {
+      await updateDoc(doc(db, "tasks", taskId, "attachments", id), { status: "deleting", deletedBy: uids[name] });
+    } catch (e) {
+      if (e.code === "permission-denied") return "deny-mark";
+      throw e;
+    }
+  }
+  try {
+    await deleteObject(ref(storage, `tasks/${taskId}/attachments/${id}/x.jpg`));
+  } catch (e) {
+    if (e.code === "storage/unauthorized") return "deny-storage";
+    if (e.code !== "storage/object-not-found") throw e;
+  }
+  try {
+    await deleteDoc(doc(db, "tasks", taskId, "attachments", id));
+  } catch (e) {
+    if (e.code === "permission-denied") return "deny-firestore";
+    throw e;
+  }
+  return "allow";
+}
+
+async function uploadedBy(name, taskId) {
+  const { db } = await session(name);
+  const id = `del-${name}-${Math.random().toString(36).slice(2, 7)}`;
+  await setDoc(doc(db, "tasks", taskId, "attachments", id), {
+    name: "x.jpg", type: "image/jpeg", size: 4, category: "image",
+    url: "", storagePath: "", status: "uploading", uploadedBy: uids[name],
+  });
+  assert.equal(await upload(name, `tasks/${taskId}/attachments/${id}/x.jpg`), "allow");
+  await updateDoc(doc(db, "tasks", taskId, "attachments", id), {
+    url: "https://x", storagePath: `tasks/${taskId}/attachments/${id}/x.jpg`, status: "complete",
+  });
+  return id;
+}
+
+test("adjunto: borrar — quien lo subió", async () => {
+  assert.equal(await removeAttachment("member", "teamTask", await uploadedBy("member", "teamTask")), "allow");
+  assert.equal(await removeAttachment("owner", "personalTask", await uploadedBy("owner", "personalTask")), "allow");
+});
+
+test("adjunto: borrar — creador de la tarea / dueño del equipo borra lo de otro", async () => {
+  assert.equal(await removeAttachment("owner", "teamTask", await uploadedBy("member", "teamTask"), "member"), "allow");
+  assert.equal(await removeAttachment("owner", "personalTask", await uploadedBy("listGuest", "personalTask"), "listGuest"), "allow");
+});
+
+test("adjunto: borrar — miembro que edita la tarea borra lo de otro", async () => {
+  assert.equal(await removeAttachment("member", "teamTask", await uploadedBy("owner", "teamTask"), "owner"), "allow");
+});
+
+test("adjunto: borrar — ajeno y viewer no; sin marcar, Storage lo niega", async () => {
+  const id = await uploadedBy("owner", "teamTask");
+  assert.equal(await removeAttachment("outsider", "teamTask", id, "owner"), "deny-mark");
+  assert.equal(await removeAttachment("viewer", "teamTask", id, "owner"), "deny-mark");
+  // Skipping the mark step: Storage refuses someone else's object
+  assert.equal(await removeAttachment("member", "teamTask", id), "deny-storage");
+  // Marking can't touch other fields
+  const { db } = await session("member");
+  await assert.rejects(updateDoc(doc(db, "tasks", "teamTask", "attachments", id), {
+    status: "deleting", deletedBy: uids.member, url: "https://evil",
+  }));
+  // Marked by member → outsider still can't delete the object
+  await updateDoc(doc(db, "tasks", "teamTask", "attachments", id), { status: "deleting", deletedBy: uids.member });
+  const o = await session("outsider");
+  await assert.rejects(deleteObject(ref(o.storage, `tasks/teamTask/attachments/${id}/x.jpg`)));
 });
 
 // ---- Attachment metadata (Firestore) ----

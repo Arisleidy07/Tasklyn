@@ -1026,11 +1026,17 @@ export default function TaskDetailPanel({
           attachment.id,
           attachment.storagePath,
           attachment.thumbStoragePath,
+          attachment.uploadedBy === user.id ? undefined : user.id,
         );
       showToast("Archivo eliminado");
     } catch (error) {
       console.error("[handleDeleteAttachment] Failed to delete:", error);
-      showToast("Error al eliminar archivo");
+      const code = (error as { code?: string })?.code || "";
+      showToast(
+        code.includes("permission-denied") || code.includes("unauthorized")
+          ? "No tienes permiso para eliminar este archivo"
+          : "No se pudo eliminar el archivo. Inténtalo nuevamente.",
+      );
     }
   };
 

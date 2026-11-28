@@ -141,7 +141,14 @@ service firebase.storage {
       allow create, update: if isAuth() && isUploader() &&
         gate().get('status', '') == 'uploading' &&
         request.resource.size < 200 * 1024 * 1024;
-      allow delete: if isAuth() && isUploader();
+      // Others who can edit the task first mark the metadata doc
+      // (status "deleting", deletedBy = self) through Firestore rules.
+      allow delete: if isAuth() && (
+        isUploader() || (
+          gate().get('status', '') == 'deleting' &&
+          gate().get('deletedBy', '') == getAuthUid()
+        )
+      );
     }
 
     // ── Task attachments (legacy layout) ─────────────────────────────────

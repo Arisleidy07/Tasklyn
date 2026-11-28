@@ -85,7 +85,7 @@ export default function Sidebar() {
     { name: "Ranking", href: "/ranking", icon: Trophy },
     { name: "Calendario", href: "/calendar", icon: Calendar },
     { name: "Historial", href: "/history", icon: History },
-    { name: "Técnicos", href: "/technicians", icon: Wrench },
+    { name: "Reportes", href: "/technicians", icon: Wrench },
     {
       name: "Notificaciones",
       href: "/notifications",

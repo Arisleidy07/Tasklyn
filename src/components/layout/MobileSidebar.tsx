@@ -23,6 +23,7 @@ import {
   History,
   Activity,
   Zap,
+  Wrench,
 } from "lucide-react";
 import { useNotificationStore } from "@/stores/notificationStore";
 import Logo from "@/components/shared/Logo";
@@ -62,6 +63,7 @@ export default function MobileSidebar() {
     { name: "Ranking", href: "/ranking", icon: Trophy },
     { name: "Calendario", href: "/calendar", icon: Calendar },
     { name: "Historial", href: "/history", icon: History },
+    { name: "Reportes", href: "/technicians", icon: Wrench },
     {
       name: "Notificaciones",
       href: "/notifications",

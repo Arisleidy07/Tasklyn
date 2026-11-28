@@ -10,6 +10,7 @@ import {
   reserveTaskAttachment,
   completeTaskAttachment,
   deleteTaskAttachmentMetadata,
+  markTaskAttachmentDeleting,
   subscribeToTaskAttachments,
   createTasksBatch,
   getExistingTaskIds,
@@ -184,6 +185,7 @@ interface TaskState {
     attachmentId: string,
     storagePath: string,
     thumbStoragePath?: string,
+    deletedBy?: string,
   ) => Promise<void>;
   subscribeToAttachments: (
     taskId: string,
@@ -1282,7 +1284,9 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     return attachmentId;
   },
 
-  deleteAttachment: async (taskId, attachmentId, storagePath, thumbStoragePath) => {
+  deleteAttachment: async (taskId, attachmentId, storagePath, thumbStoragePath, deletedBy) => {
+    // Files uploaded by someone else: mark first so Storage allows it
+    if (deletedBy) await markTaskAttachmentDeleting(taskId, attachmentId, deletedBy);
     const removeObject = async (path?: string) => {
       if (!path) return;
       try {

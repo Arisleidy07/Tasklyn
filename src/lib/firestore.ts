@@ -2373,6 +2373,19 @@ export const completeTaskAttachment = async (
 const isVisibleAttachment = (a: { status?: string; url?: string }) =>
   a.status !== "uploading" && !!a.url;
 
+/** Marks an attachment for deletion by `uid` (lets Storage rules allow the
+ * object delete for anyone who can edit the task, not only the uploader). */
+export const markTaskAttachmentDeleting = async (
+  taskId: string,
+  attachmentId: string,
+  uid: string,
+): Promise<void> => {
+  await updateDoc(doc(db, "tasks", taskId, "attachments", attachmentId), {
+    status: "deleting",
+    deletedBy: uid,
+  });
+};
+
 export const deleteTaskAttachmentMetadata = async (
   taskId: string,
   attachmentId: string,
