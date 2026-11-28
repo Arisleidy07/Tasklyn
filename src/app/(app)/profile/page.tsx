@@ -561,7 +561,12 @@ export default function ProfilePage() {
                       >
                         {user.plan === "business"
                           ? "Plan empresarial completo"
-                          : `${(PLAN_FEATURES[(user.plan || "free") as Plan] || PLAN_FEATURES.free).maxLists} listas · ${(PLAN_FEATURES[(user.plan || "free") as Plan] || PLAN_FEATURES.free).maxTasksPerList} tareas por lista`}
+                          : (() => {
+                              const f = PLAN_FEATURES[(user.plan || "free") as Plan] || PLAN_FEATURES.free;
+                              const lim = (n: number, one: string, many: string) =>
+                                Number.isFinite(n) ? `${n} ${n === 1 ? one : many}` : `${many.charAt(0).toUpperCase() + many.slice(1)} ilimitadas`;
+                              return `${lim(f.maxLists, "lista", "listas")} · ${lim(f.maxTasksPerList, "tarea por lista", "tareas por lista")}`;
+                            })()}
                       </p>
                     </div>
                   </div>

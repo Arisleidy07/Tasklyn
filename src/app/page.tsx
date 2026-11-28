@@ -5,7 +5,10 @@ import { useAuthStore } from "@/stores/authStore";
 import Logo from "@/components/shared/Logo";
 import PricingSection from "@/components/landing/PricingSection";
 import Button from "@/components/ui/Button";
-import HeroDemo from "@/components/landing/HeroDemo";
+import HeroDemo, {
+  DEMO_APP_HEIGHT,
+  DEMO_APP_WIDTH,
+} from "@/components/landing/HeroDemo";
 import { motion } from "framer-motion";
 import {
   ArrowRight,
@@ -19,20 +22,20 @@ import {
 import { useEffect, useRef, useState } from "react";
 import SubscriptionUpgradeModal from "@/components/paypal/SubscriptionUpgradeModal";
 
-const DEMO_WIDTH = 580;
-const DEMO_HEIGHT = 480;
-const DEMO_MAX_SCALE = 1.6;
-
-/** Scales the fixed-size product demo to fill any viewport (never overflows). */
+/**
+ * Renders the real dashboard (with demo data) at desktop size and scales it to
+ * fit the hero. Mounted client-side only so dates match the visitor's clock.
+ */
 function ScaledDemo() {
   const ref = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(1);
+  const [scale, setScale] = useState(0);
+  // Not rendered during SSR (scale starts at 0), so no hydration mismatch.
+  const [now] = useState(() => new Date());
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const update = () =>
-      setScale(Math.min(DEMO_MAX_SCALE, el.clientWidth / DEMO_WIDTH));
+    const update = () => setScale(Math.min(1, el.clientWidth / DEMO_APP_WIDTH));
     update();
     const ro = new ResizeObserver(update);
     ro.observe(el);
@@ -40,25 +43,38 @@ function ScaledDemo() {
   }, []);
 
   return (
-    <div
-      ref={ref}
-      className="w-full max-w-[640px] lg:max-w-[760px] xl:max-w-[860px] mx-auto overflow-hidden"
+    <figure
+      className="w-full max-w-[1100px] mx-auto rounded-2xl p-1.5 sm:p-2"
+      style={{
+        background: "linear-gradient(180deg, rgba(148,163,184,0.35), rgba(148,163,184,0.08))",
+        boxShadow: "0 30px 80px -30px rgba(15,23,42,0.45)",
+      }}
     >
       <div
-        style={{ height: DEMO_HEIGHT * scale }}
-        className="relative overflow-hidden"
+        ref={ref}
+        className="relative overflow-hidden rounded-xl"
+        style={{ height: DEMO_APP_HEIGHT * scale, backgroundColor: "var(--bg-primary)" }}
+        aria-label="Vista previa del panel de control de Tasklyn con datos de demostración"
+        role="img"
       >
-        <div
-          style={{
-            width: DEMO_WIDTH,
-            transform: `scale(${scale})`,
-            transformOrigin: "top left",
-          }}
-        >
-          <HeroDemo />
-        </div>
+        {now && scale > 0 && (
+          <div
+            inert
+            aria-hidden
+            style={{
+              width: DEMO_APP_WIDTH,
+              transform: `scale(${scale})`,
+              transformOrigin: "top left",
+            }}
+          >
+            <HeroDemo now={now} />
+          </div>
+        )}
       </div>
-    </div>
+      <figcaption className="sr-only">
+        Así se ve el panel de control de Tasklyn. Los datos mostrados son de demostración.
+      </figcaption>
+    </figure>
   );
 }
 
@@ -215,25 +231,25 @@ export default function LandingPage() {
           <div className="animate-glow-drift-2 absolute bottom-[-10%] left-[-10%] w-[440px] h-[440px] rounded-full bg-indigo-500/14 blur-[110px]" />
         </div>
 
-        <div className="relative max-w-6xl xl:max-w-7xl 2xl:max-w-[1440px] mx-auto grid lg:grid-cols-[0.95fr_1.05fr] gap-10 lg:gap-14 xl:gap-20 items-center">
+        <div className="relative max-w-6xl xl:max-w-7xl mx-auto flex flex-col items-center gap-12 lg:gap-16">
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5 }}
-            className="text-center lg:text-left min-w-0"
+            className="text-center min-w-0 max-w-3xl"
           >
             <div className="inline-flex items-center gap-2 rounded-full border border-slate-700/80 bg-slate-900/70 px-3.5 py-1.5 text-xs lg:text-sm font-medium text-slate-300 mb-6">
               <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
               Colaboración en tiempo real
             </div>
-            <h1 className="text-4xl sm:text-5xl lg:text-[3.4rem] xl:text-[3.9rem] 2xl:text-[4.4rem] font-semibold tracking-tight mb-5 leading-[1.08]">
+            <h1 className="text-4xl sm:text-5xl lg:text-[3.6rem] xl:text-[4rem] font-semibold tracking-[-0.025em] mb-5 leading-[1.06] text-balance">
               Gestión de tareas pensada para equipos.
             </h1>
-            <p className="text-base sm:text-lg lg:text-xl text-slate-300 mb-8 max-w-xl mx-auto lg:mx-0 leading-relaxed">
+            <p className="text-base sm:text-lg lg:text-xl text-slate-300 mb-8 max-w-xl mx-auto leading-relaxed">
               Crea listas, asigna tareas, controla vencimientos y mantén a tu
               equipo sincronizado en tiempo real.
             </p>
-            <div className="flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3">
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
               <Button
                 onClick={handlePrimaryAction}
                 isLoading={isLoading}
@@ -253,7 +269,7 @@ export default function LandingPage() {
                 Ver características
               </button>
             </div>
-            <div className="mt-8 flex flex-wrap items-center justify-center lg:justify-start gap-x-6 gap-y-2 text-xs sm:text-sm lg:text-base text-slate-400">
+            <div className="mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs sm:text-sm lg:text-base text-slate-400">
               <span>Gratis para empezar</span>
               <span className="hidden sm:inline text-slate-700">·</span>
               <span>Tiempo real</span>
@@ -267,7 +283,7 @@ export default function LandingPage() {
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.6, delay: 0.15 }}
-            className="relative min-w-0"
+            className="relative min-w-0 w-full"
           >
             <ScaledDemo />
           </motion.div>

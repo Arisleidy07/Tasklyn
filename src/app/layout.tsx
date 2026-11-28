@@ -15,15 +15,49 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const SITE_URL = (process.env.NEXT_PUBLIC_APP_URL || "https://tasklyn.com.do").replace(/\/$/, "");
+const SITE_DESCRIPTION =
+  "Tasklyn es la plataforma de gestión de tareas para equipos: listas compartidas, asignaciones, recordatorios, calendario y reportes técnicos en tiempo real.";
+
 export const metadata: Metadata = {
-  title: "TASKLYN — Gestión de tareas colaborativa",
-  description:
-    "Plataforma SaaS de gestión de tareas profesional con colaboración en tiempo real.",
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: "Tasklyn — Gestión de tareas para equipos",
+    template: "%s · Tasklyn",
+  },
+  description: SITE_DESCRIPTION,
+  applicationName: "Tasklyn",
+  keywords: [
+    "gestión de tareas",
+    "lista de tareas",
+    "trabajo en equipo",
+    "productividad",
+    "tareas compartidas",
+    "reportes técnicos",
+    "República Dominicana",
+  ],
+  alternates: { canonical: "/" },
+  openGraph: {
+    type: "website",
+    locale: "es_DO",
+    url: "/",
+    siteName: "Tasklyn",
+    title: "Tasklyn — Gestión de tareas para equipos",
+    description: SITE_DESCRIPTION,
+    images: [{ url: "/icons/icon-1024.png", width: 1024, height: 1024, alt: "Tasklyn" }],
+  },
+  twitter: {
+    card: "summary",
+    title: "Tasklyn — Gestión de tareas para equipos",
+    description: SITE_DESCRIPTION,
+    images: ["/icons/icon-1024.png"],
+  },
+  robots: { index: true, follow: true },
   manifest: "/manifest.json?v=2",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "TASKLYN",
+    title: "Tasklyn",
   },
   icons: {
     icon: [
@@ -50,9 +84,10 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
-  themeColor: "#ffffff",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#020617" },
+  ],
   viewportFit: "cover",
 };
 

@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { motion } from "framer-motion";
 import { useAuthStore } from "@/stores/authStore";
 import { useTeamStore } from "@/stores/teamStore";
 import { useTaskStore } from "@/stores/taskStore";
+import { useListStore } from "@/stores/listStore";
 import { getUser } from "@/lib/firestore";
 import Header from "@/components/layout/Header";
 import {
@@ -139,7 +140,7 @@ function RankingCard({
             )}
           </div>
           <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
-            {user.completedTasks} tareas completadas
+            {user.completedTasks} {user.completedTasks === 1 ? "tarea completada" : "tareas completadas"}
           </p>
         </div>
 
@@ -203,6 +204,12 @@ export default function RankingPage() {
   const { user } = useAuthStore();
   const { teams, currentTeam } = useTeamStore();
   const { tasks } = useTaskStore();
+  const { lists } = useListStore();
+  // Profiles are cached across recalculations: without this every task
+  // update re-read every member document from Firestore.
+  const profileCache = useRef(
+    new Map<string, { id: string; name: string; email: string; photoURL?: string } | null>(),
+  );
   const [selectedPeriod, setSelectedPeriod] = useState<
     "today" | "week" | "month" | "year"
   >("month");
@@ -236,9 +243,18 @@ export default function RankingPage() {
               email: user.email,
               photoURL: user.photoURL,
             };
-          const p = await getUser(uid);
+          if (!profileCache.current.has(uid)) {
+            const fetched = await getUser(uid).catch(() => null);
+            profileCache.current.set(
+              uid,
+              fetched
+                ? { id: fetched.id, name: fetched.name, email: fetched.email, photoURL: fetched.photoURL }
+                : null,
+            );
+          }
+          const p = profileCache.current.get(uid);
           return p
-            ? { id: p.id, name: p.name, email: p.email, photoURL: p.photoURL }
+            ? p
             : {
                 id: uid,
                 name: "...",
@@ -247,6 +263,8 @@ export default function RankingPage() {
               };
         }),
       );
+
+      const listTeam = new Map(lists.map((l) => [l.id, l.teamId]));
 
       // Compute period boundary
       const periodBoundary = (() => {
@@ -261,7 +279,17 @@ export default function RankingPage() {
         .filter((p) => p.name !== "...") // skip unresolved profiles
         .map((profile) => {
           const memberTasks = tasks.filter((task) => {
-            if (selectedTeam !== "all" && task.teamId !== selectedTeam) {
+            // Tasks don't always carry teamId; fall back to their list's team.
+            const taskTeam =
+              task.teamId ?? listTeam.get(task.listId) ?? undefined;
+            if (selectedTeam !== "all" && taskTeam !== selectedTeam) {
+              return false;
+            }
+            const completedByProfile =
+              task.completedBy === profile.id && !!task.completedAt;
+            // Archived tasks only count if they were completed (archiving
+            // keeps completedBy/completedAt), never as pending work.
+            if (task.status === "archived" && !completedByProfile) {
               return false;
             }
             if (
@@ -279,7 +307,9 @@ export default function RankingPage() {
           });
           const completedTasks = memberTasks.filter(
             (task) =>
-              task.status === "completed" && task.completedBy === profile.id,
+              task.completedBy === profile.id &&
+              !!task.completedAt &&
+              task.status !== "pending",
           ).length;
           const totalTasks = memberTasks.filter(
             (task) =>
@@ -319,7 +349,7 @@ export default function RankingPage() {
     };
 
     generateRankingData();
-  }, [user, teams, currentTeam, tasks, selectedPeriod, selectedTeam]);
+  }, [user, teams, currentTeam, tasks, lists, selectedPeriod, selectedTeam]);
 
   if (!user) return null;
 

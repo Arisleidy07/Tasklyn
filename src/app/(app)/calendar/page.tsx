@@ -42,9 +42,13 @@ export default function CalendarPage() {
 
   // Get tasks with due dates
   const tasksWithDates = useMemo(
-    () => tasks.filter((task) => task.dueDate),
+    () => tasks.filter((task) => task.dueDate && task.status !== "archived"),
     [tasks],
   );
+  // dueDate is a calendar day ("YYYY-MM-DD"): a task due today is not overdue.
+  const todayISO = format(new Date(), "yyyy-MM-dd");
+  const isOverdue = (t: Task) =>
+    !!t.dueDate && t.dueDate.slice(0, 10) < todayISO && t.status !== "completed";
 
   // Apply filters
   const filteredTasks = useMemo(() => {
@@ -55,14 +59,18 @@ export default function CalendarPage() {
       case "completed":
         return tasksWithDates.filter((t) => t.status === "completed");
       case "overdue":
-        return tasksWithDates.filter(
-          (t) =>
-            t.dueDate && parseISO(t.dueDate) < now && t.status !== "completed",
-        );
+        return tasksWithDates.filter(isOverdue);
       default:
         return tasksWithDates;
     }
   }, [tasksWithDates, selectedFilter]);
+
+  const stats = {
+    total: filteredTasks.length,
+    pending: filteredTasks.filter((t) => t.status === "pending").length,
+    completed: filteredTasks.filter((t) => t.status === "completed").length,
+    overdue: filteredTasks.filter(isOverdue).length,
+  };
 
   const handleTaskClick = (task: Task) => {
     setSelectedTask(task);
@@ -86,165 +94,53 @@ export default function CalendarPage() {
             : "Todas tus tareas organizadas por fecha"
         }
         showMenuButton={true}
-        actions={<Button icon={<Plus size={16} />}>Nueva tarea</Button>}
+        actions={
+          <Button
+            icon={<Plus size={16} />}
+            onClick={() => router.push("/dashboard?section=lists&view=todas")}
+          >
+            <span className="hidden sm:inline">Nueva tarea</span>
+          </Button>
+        }
       />
 
       <div className="p-3 sm:p-4 md:p-8 space-y-6 max-w-[1400px] mx-auto">
-        {/* Stats Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="p-4 rounded-xl border border-slate-700/60 bg-slate-900/70"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-blue-500/15 border border-blue-400/20 flex items-center justify-center">
-                <CalendarIcon size={18} className="text-blue-300" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold text-slate-100">
-                  {filteredTasks.length}
+        {/* Stats (real values for the current filter) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {[
+            { label: "Con fecha", value: stats.total, icon: CalendarIcon, color: "var(--accent)", bg: "var(--accent-soft)" },
+            { label: "Pendientes", value: stats.pending, icon: Clock, color: "var(--text-warning)", bg: "var(--bg-warning)" },
+            { label: "Completadas", value: stats.completed, icon: CheckCircle2, color: "var(--text-success)", bg: "var(--bg-success)" },
+            {
+              label: "Vencidas",
+              value: stats.overdue,
+              icon: AlertTriangle,
+              color: stats.overdue ? "var(--text-error)" : "var(--text-tertiary)",
+              bg: stats.overdue ? "var(--bg-error)" : "var(--bg-secondary)",
+            },
+          ].map((k) => (
+            <div key={k.label} className="tl-card p-4 flex items-center gap-3 min-w-0">
+              <span className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0" style={{ backgroundColor: k.bg, color: k.color }}>
+                <k.icon size={18} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[22px] font-semibold leading-none tabular-nums" style={{ color: "var(--text-primary)" }}>
+                  {k.value}
                 </p>
-                <p className="text-sm text-slate-400">Total de tareas</p>
-              </div>
-            </div>
-            {/* Mini sparkline para total */}
-            <div className="mt-3 h-8 flex items-end gap-0.5">
-              {[45, 52, 48, 65, 72, 58].map((value, index) => (
-                <motion.div
-                  key={index}
-                  initial={{ height: 0 }}
-                  animate={{ height: `${value}%` }}
-                  transition={{
-                    delay: 0.2 + index * 0.05,
-                    duration: 0.6,
-                    ease: "easeOut",
-                  }}
-                  className="flex-1 rounded-t-sm bg-blue-500/40"
-                />
-              ))}
-            </div>
-          </motion.div>
-
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
-            className="p-4 rounded-xl border border-slate-700/60 bg-slate-900/70"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-400/20 flex items-center justify-center">
-                <Clock size={18} className="text-emerald-300" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold text-slate-100">
-                  {filteredTasks.filter((t) => t.status === "pending").length}
+                <p className="text-[12px] mt-1 truncate" style={{ color: "var(--text-secondary)" }}>
+                  {k.label}
                 </p>
-                <p className="text-sm text-slate-400">Pendientes</p>
               </div>
             </div>
-            {/* Mini sparkline para pendientes */}
-            <div className="mt-3 h-8 flex items-end gap-0.5">
-              {[30, 35, 42, 38, 45, 40].map((value, index) => (
-                <motion.div
-                  key={index}
-                  initial={{ height: 0 }}
-                  animate={{ height: `${value}%` }}
-                  transition={{
-                    delay: 0.3 + index * 0.05,
-                    duration: 0.6,
-                    ease: "easeOut",
-                  }}
-                  className="flex-1 rounded-t-sm bg-emerald-500/40"
-                />
-              ))}
-            </div>
-          </motion.div>
-
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.2 }}
-            className="p-4 rounded-xl border border-slate-700/60 bg-slate-900/70"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/20 flex items-center justify-center">
-                <CheckCircle2 size={18} className="text-cyan-300" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold text-slate-100">
-                  {filteredTasks.filter((t) => t.status === "completed").length}
-                </p>
-                <p className="text-sm text-slate-400">Completadas</p>
-              </div>
-            </div>
-            {/* Mini sparkline para completadas */}
-            <div className="mt-3 h-8 flex items-end gap-0.5">
-              {[60, 65, 58, 72, 68, 75].map((value, index) => (
-                <motion.div
-                  key={index}
-                  initial={{ height: 0 }}
-                  animate={{ height: `${value}%` }}
-                  transition={{
-                    delay: 0.4 + index * 0.05,
-                    duration: 0.6,
-                    ease: "easeOut",
-                  }}
-                  className="flex-1 rounded-t-sm bg-cyan-500/40"
-                />
-              ))}
-            </div>
-          </motion.div>
-
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.3 }}
-            className="p-4 rounded-xl border border-slate-700/60 bg-slate-900/70"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-400/20 flex items-center justify-center">
-                <AlertTriangle size={18} className="text-rose-300" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold text-slate-100">
-                  {
-                    filteredTasks.filter(
-                      (t) =>
-                        t.dueDate &&
-                        new Date(t.dueDate) < new Date() &&
-                        t.status !== "completed",
-                    ).length
-                  }
-                </p>
-                <p className="text-sm text-slate-400">Vencidas</p>
-              </div>
-            </div>
-            {/* Mini sparkline para vencidas */}
-            <div className="mt-3 h-8 flex items-end gap-0.5">
-              {[15, 12, 18, 10, 8, 5].map((value, index) => (
-                <motion.div
-                  key={index}
-                  initial={{ height: 0 }}
-                  animate={{ height: `${value}%` }}
-                  transition={{
-                    delay: 0.5 + index * 0.05,
-                    duration: 0.6,
-                    ease: "easeOut",
-                  }}
-                  className="flex-1 rounded-t-sm bg-rose-500/40"
-                />
-              ))}
-            </div>
-          </motion.div>
+          ))}
         </div>
 
         {/* Calendar */}
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.4 }}
-          className="bg-slate-900/70 rounded-2xl border border-slate-700/60 p-6"
+          transition={{ delay: 0.05 }}
+          className="tl-card p-3 sm:p-6"
         >
           <TaskCalendar
             tasks={filteredTasks}
@@ -339,8 +235,7 @@ export default function CalendarPage() {
                 <span
                   className={cn(
                     "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs",
-                    isPast(parseISO(selectedTask.dueDate)) &&
-                      selectedTask.status !== "completed"
+                    isOverdue(selectedTask)
                       ? "text-red-700"
                       : isToday(parseISO(selectedTask.dueDate))
                         ? "text-blue-700"

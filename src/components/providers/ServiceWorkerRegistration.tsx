@@ -4,7 +4,17 @@ import { useEffect } from "react";
 
 export default function ServiceWorkerRegistration() {
   useEffect(() => {
-    if ("serviceWorker" in navigator) {
+    if (!("serviceWorker" in navigator)) return;
+    // In development chunks are not content-hashed, so a cache-first SW serves
+    // stale modules ("module factory is not available"). Remove it instead.
+    if (process.env.NODE_ENV !== "production") {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => regs.forEach((r) => r.unregister()))
+        .catch(() => {});
+      return;
+    }
+    {
       navigator.serviceWorker
         .register("/sw.js")
         .then((reg) => {

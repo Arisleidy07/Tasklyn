@@ -389,7 +389,7 @@ const PRIORITY_OPTIONS = [
   { value: "low" as const, label: "Baja", color: "#22c55e" },
   { value: "medium" as const, label: "Media", color: "#f59e0b" },
   { value: "high" as const, label: "Alta", color: "#f97316" },
-  { value: "urgent" as const, label: "Urgente", color: "#ef4444" },
+  { value: "urgent" as const, label: "Crítica", color: "#ef4444" },
 ];
 
 function initialsOf(name: string): string {

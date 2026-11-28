@@ -8,6 +8,7 @@ import { useTeamStore } from "@/stores/teamStore";
 import { useTaskStore } from "@/stores/taskStore";
 import { useListStore } from "@/stores/listStore";
 import Header from "@/components/layout/Header";
+import ConfirmDeleteDialog from "@/components/ui/ConfirmDeleteDialog";
 import Button from "@/components/ui/Button";
 import Avatar from "@/components/ui/Avatar";
 import TeamImage from "@/components/ui/TeamImage";
@@ -144,6 +145,7 @@ export default function TeamDetailPage() {
   const [editingName, setEditingName] = useState(false);
   const [newTeamName, setNewTeamName] = useState("");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [pendingRemoval, setPendingRemoval] = useState<{ id: string; name: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -227,10 +229,16 @@ export default function TeamDetailPage() {
     setLoadingProfiles(true);
     Promise.all(
       activeMembers.map(async (member) => {
-        const profile = await getUser(member.userId);
+        // One unreadable profile must not block the whole member list.
+        const profile = await getUser(member.userId).catch(() => null);
+        const teamListIds = new Set(
+          lists.filter((l) => l.teamId === teamId).map((l) => l.id),
+        );
         const memberTasks = tasks.filter(
           (t) =>
-            t.assignedTo === member.userId || t.createdBy === member.userId,
+            teamListIds.has(t.listId) &&
+            t.status !== "archived" &&
+            (t.assignedTo === member.userId || t.completedBy === member.userId),
         );
         return {
           id: member.userId,
@@ -248,16 +256,16 @@ export default function TeamDetailPage() {
           createdAt: profile?.createdAt || "",
           role: member.role,
           joinedAt: member.joinedAt,
-          completedTasks: memberTasks.filter((t) => t.status === "completed")
-            .length,
+          completedTasks: memberTasks.filter(
+            (t) => t.status === "completed" && t.completedBy === member.userId,
+          ).length,
           totalTasks: memberTasks.length,
         } as MemberProfile;
       }),
-    ).then((profiles) => {
-      setMemberProfiles(profiles);
-      setLoadingProfiles(false);
-    });
-  }, [team?.id, team?.name, activeMemberKey, tasks]);
+    )
+      .then((profiles) => setMemberProfiles(profiles))
+      .finally(() => setLoadingProfiles(false));
+  }, [team?.id, team?.name, activeMemberKey, tasks, lists, teamId]);
 
   // Subscribe to team activity
   useEffect(() => {
@@ -301,16 +309,17 @@ export default function TeamDetailPage() {
   const teamLists = [...lists.filter((l) => l.teamId === teamId)].sort(
     (a, b) => (a.order ?? 0) - (b.order ?? 0),
   );
-  const teamTasks = tasks.filter((t) =>
-    teamLists.some((l) => l.id === t.listId),
+  const teamTasks = tasks.filter(
+    (t) => t.status !== "archived" && teamLists.some((l) => l.id === t.listId),
   );
+  const todayISO = new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD, local
   const completedCount = teamTasks.filter(
     (t) => t.status === "completed",
   ).length;
   const pendingCount = teamTasks.filter((t) => t.status === "pending").length;
   const overdueCount = teamTasks.filter(
     (t) =>
-      t.dueDate && new Date(t.dueDate) < new Date() && t.status !== "completed",
+      !!t.dueDate && t.dueDate.slice(0, 10) < todayISO && t.status !== "completed",
   ).length;
   const completionRate =
     teamTasks.length > 0
@@ -334,7 +343,9 @@ export default function TeamDetailPage() {
   const canManageMember = (memberId: string, memberRole: string) => {
     if (memberId === user.id || memberId === team.owner) return false;
     if (userRole === "owner") return true;
-    return userRole === "admin" && memberRole === "member";
+    return (
+      userRole === "admin" && (memberRole === "member" || memberRole === "viewer")
+    );
   };
 
   const handleRemoveMember = async (memberId: string) => {
@@ -795,7 +806,7 @@ export default function TeamDetailPage() {
                           {m.name}
                         </p>
                         <p className="text-[11px] text-[var(--text-tertiary)]">
-                          {m.completedTasks} tareas completadas
+                          {m.completedTasks} {m.completedTasks === 1 ? "tarea completada" : "tareas completadas"}
                         </p>
                       </div>
                       <span className="text-xs font-bold text-[var(--text-secondary)] tabular-nums">
@@ -1109,7 +1120,9 @@ export default function TeamDetailPage() {
                           </select>
                         )}
                         <button
-                          onClick={() => handleRemoveMember(member.id)}
+                          onClick={() =>
+                            setPendingRemoval({ id: member.id, name: member.name })
+                          }
                           disabled={actionLoading === member.id}
                           title="Quitar del equipo"
                           aria-label="Quitar del equipo"
@@ -1766,6 +1779,24 @@ export default function TeamDetailPage() {
       />
 
       {/* Delete Confirmation Modal */}
+      <ConfirmDeleteDialog
+        isOpen={!!pendingRemoval}
+        onClose={() => setPendingRemoval(null)}
+        onConfirm={async () => {
+          if (!pendingRemoval) return;
+          await handleRemoveMember(pendingRemoval.id);
+          setPendingRemoval(null);
+        }}
+        loading={!!pendingRemoval && actionLoading === pendingRemoval.id}
+        title="Quitar del equipo"
+        confirmLabel="Quitar"
+        message={
+          <>
+            ¿Quitar a <strong>{pendingRemoval?.name}</strong> del equipo? Perderá el
+            acceso a las listas del equipo.
+          </>
+        }
+      />
       <DeleteTeamModal
         isOpen={showDeleteModal}
         onClose={() => {

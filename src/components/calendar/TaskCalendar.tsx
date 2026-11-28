@@ -280,8 +280,7 @@ function MonthView({
               animate={{ opacity: 1, scale: 1 }}
               transition={{ delay: index * 0.005 }}
               className={cn(
-                "min-h-[100px] p-2 rounded-lg border transition-all cursor-pointer",
-                isCurrentMonth ? "" : "",
+                "min-h-[64px] sm:min-h-[100px] p-1 sm:p-2 rounded-lg border transition-all cursor-pointer min-w-0 overflow-hidden",
                 isTodayDate && "ring-2 ring-blue-500 ring-offset-1",
               )}
               style={
@@ -290,10 +289,10 @@ function MonthView({
                       backgroundColor: "var(--bg-card)",
                       borderColor: "var(--border-color)",
                     }
-                  : { backgroundColor: "var(--bg-secondary)" }
+                  : { backgroundColor: "var(--bg-secondary)", borderColor: "transparent" }
               }
               onMouseEnter={(e) => {
-                e.currentTarget.style.borderColor = "#93c5fd";
+                e.currentTarget.style.borderColor = "var(--accent)";
               }}
               onMouseLeave={(e) => {
                 e.currentTarget.style.borderColor = isCurrentMonth
