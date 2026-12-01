@@ -2543,7 +2543,10 @@ export const subscribeToMyReports = (
       });
       callback(reports);
     },
-    () => callback([]),
+    (error) => {
+      console.error("[subscribeToMyReports] Error:", error);
+      callback([]);
+    },
   );
 };
 
@@ -2571,7 +2574,10 @@ export const subscribeToAllReports = (
       });
       callback(reports);
     },
-    () => callback([]),
+    (error) => {
+      console.error("[subscribeToAllReports] Error:", error);
+      callback([]);
+    },
   );
 };
 
@@ -2599,7 +2605,10 @@ export const subscribeToReportsByTask = (
       });
       callback(reports);
     },
-    () => callback([]),
+    (error) => {
+      console.error("[subscribeToReportsByTask] Error:", error);
+      callback([]);
+    },
   );
 };
 
