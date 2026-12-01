@@ -617,6 +617,36 @@ export const deleteTasksByList = async (listId: string): Promise<void> => {
   await batch.commit();
 };
 
+export interface TaskSummary {
+  id: string;
+  title: string;
+  listId?: string;
+  status?: string;
+}
+
+/**
+ * Fetch minimal task info. Used to deep-link a technician report to its
+ * linked task (resolve the list and detect deleted/archived tasks).
+ * Returns null when the task does not exist or cannot be read.
+ */
+export const getTaskSummary = async (
+  taskId: string,
+): Promise<TaskSummary | null> => {
+  try {
+    const snap = await getDoc(doc(db, "tasks", taskId));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
+      id: snap.id,
+      title: typeof data.title === "string" ? data.title : "",
+      listId: typeof data.listId === "string" ? data.listId : undefined,
+      status: typeof data.status === "string" ? data.status : undefined,
+    };
+  } catch {
+    return null;
+  }
+};
+
 // Subscribe to tasks for a list (real-time)
 export const subscribeToListTasks = (
   listId: string,

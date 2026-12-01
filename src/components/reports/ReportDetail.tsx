@@ -2,22 +2,25 @@
 
 import React, { useEffect, useState } from "react";
 import { useReportStore } from "@/stores/reportStore";
-import type { ServiceType, ReportResult } from "@/types";
+import { useAuthStore } from "@/stores/authStore";
+import { useTeamStore } from "@/stores/teamStore";
+import { showToast } from "@/stores/toastStore";
+import ConfirmDeleteDialog from "@/components/ui/ConfirmDeleteDialog";
+import type { ServiceType, ReportResult, TechnicianReport } from "@/types";
 import {
   ArrowLeft,
-  Calendar,
-  Clock,
   MapPin,
-  Phone,
-  User,
   CheckCircle,
   AlertCircle,
   X,
   Download,
   Image as ImageIcon,
   Video,
+  FileText,
   Link as LinkIcon,
   ExternalLink,
+  Trash2,
+  Loader2,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import Button from "@/components/ui/Button";
@@ -25,7 +28,8 @@ import Button from "@/components/ui/Button";
 interface ReportDetailProps {
   reportId: string;
   onBack: () => void;
-  onNavigateToTask?: (taskId: string) => void;
+  onNavigateToTask?: (report: TechnicianReport) => void;
+  onDeleted?: () => void;
 }
 
 const SERVICE_TYPE_LABELS: Record<ServiceType, string> = {
@@ -58,29 +62,90 @@ export default function ReportDetail({
   reportId,
   onBack,
   onNavigateToTask,
+  onDeleted,
 }: ReportDetailProps) {
-  const { getReport, currentReport, setCurrentReport } = useReportStore();
+  const { user } = useAuthStore();
+  const {
+    getReport,
+    currentReport,
+    setCurrentReport,
+    deleteReport,
+    isLoading: storeLoading,
+  } = useReportStore();
+  const {
+    getUserRoleInTeam,
+    isTeamOwner,
+    subscribeToMembersForTeam,
+  } = useTeamStore();
+
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [fullscreenImage, setFullscreenImage] = useState<string | null>(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     loadReport();
   }, [reportId]);
 
+  const report = currentReport;
+
+  // Keep team member roles fresh so delete permission resolves correctly.
+  useEffect(() => {
+    if (report?.teamId) subscribeToMembersForTeam(report.teamId);
+  }, [report?.teamId, subscribeToMembersForTeam]);
+
+  const canDelete = (() => {
+    if (!report || !user) return false;
+    if (report.createdBy === user.id) return true;
+    const teamId = report.teamId;
+    if (!teamId) return false;
+    const role = getUserRoleInTeam(teamId, user.id);
+    return role === "owner" || role === "admin" || isTeamOwner(teamId, user.id);
+  })();
+
+  const handleDelete = async () => {
+    if (!report || deleting) return;
+    setDeleting(true);
+    try {
+      await deleteReport(report);
+      showToast({
+        variant: "success",
+        message: "Reporte eliminado correctamente",
+      });
+      setShowDeleteConfirm(false);
+      if (onDeleted) onDeleted();
+      else onBack();
+    } catch (err) {
+      console.error("[ReportDetail] delete failed:", err);
+      const code = (err as { code?: string })?.code;
+      showToast({
+        variant: "error",
+        message:
+          code === "permission-denied"
+            ? "No tienes permiso para eliminar este reporte"
+            : "No se pudo eliminar el reporte. Inténtalo de nuevo.",
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const loadReport = async () => {
     setIsLoading(true);
     setError(null);
     try {
-      const report = await getReport(reportId);
-      if (!report) {
-        setError("No se encontró el reporte");
+      const data = await getReport(reportId);
+      if (!data) {
+        setError(
+          "No se encontró el reporte o ya no está disponible para tu cuenta.",
+        );
       } else {
-        setCurrentReport(report);
+        setCurrentReport(data);
       }
     } catch (err) {
       console.error("[loadReport] Error:", err);
-      setError("No se pudo cargar el reporte");
+      setError("No se pudo cargar el reporte. Inténtalo de nuevo.");
     } finally {
       setIsLoading(false);
     }
@@ -92,7 +157,12 @@ export default function ReportDetail({
     if (!d) return "—";
     const [y, m, day] = d.split("-").map(Number);
     if (!y || !m || !day) return d;
-    return new Date(y, m - 1, day).toLocaleDateString("es-DO");
+    return new Date(y, m - 1, day).toLocaleDateString("es-DO", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    });
   };
 
   // "HH:MM" (24h) → "8:00 a. m." — never shows seconds
@@ -107,6 +177,18 @@ export default function ReportDetail({
     return `${h12}:${String(m).padStart(2, "0")} ${ampm}`;
   };
 
+  const serviceDuration = (() => {
+    if (!report?.arrivalTime || !report?.departureTime) return null;
+    const [ah, am] = report.arrivalTime.split(":").map(Number);
+    const [dh, dm] = report.departureTime.split(":").map(Number);
+    if ([ah, am, dh, dm].some(isNaN)) return null;
+    let mins = dh * 60 + dm - (ah * 60 + am);
+    if (mins < 0) mins += 24 * 60;
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return h > 0 ? `${h} h ${m} min` : `${m} min`;
+  })();
+
   const formatFileSize = (bytes: number): string => {
     if (bytes < 1024) return bytes + " B";
     if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
@@ -116,38 +198,79 @@ export default function ReportDetail({
   const isVideo = (fileType: string) => fileType.startsWith("video/");
   const isImage = (fileType: string) => fileType.startsWith("image/");
 
+  const mapsHref = report?.locationGPS
+    ? report.locationGPS.startsWith("http")
+      ? report.locationGPS
+      : `https://www.google.com/maps?q=${encodeURIComponent(report.locationGPS)}`
+    : null;
+
   if (isLoading) {
     return (
       <div className="flex items-center justify-center py-12">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2" style={{ borderColor: "var(--text-link)" }} />
+        <Loader2
+          size={32}
+          className="animate-spin"
+          style={{ color: "var(--text-tertiary)" }}
+        />
       </div>
     );
   }
 
-  if (error || !currentReport) {
+  if (error || !report) {
     return (
-      <div className="text-center py-12">
+      <div className="text-center py-12 px-4">
         <AlertCircle size={48} style={{ color: "var(--text-error)" }} />
         <p className="mt-4 text-sm" style={{ color: "var(--text-error)" }}>
           {error || "No se encontró el reporte"}
         </p>
         <Button variant="ghost" onClick={onBack} className="mt-4">
-          Volver
+          Volver a reportes
         </Button>
       </div>
     );
   }
 
-  const report = currentReport;
+  const cardStyle: React.CSSProperties = {
+    backgroundColor: "var(--bg-card)",
+    border: "1px solid var(--border-color)",
+  };
+
+  const sectionTitle = (text: string) => (
+    <h2
+      className="text-xs font-semibold uppercase tracking-wider mb-3"
+      style={{ color: "var(--text-tertiary)" }}
+    >
+      {text}
+    </h2>
+  );
+
+  const field = (label: string, value: React.ReactNode) => (
+    <div className="min-w-0">
+      <p
+        className="text-[11px] font-medium uppercase tracking-wide"
+        style={{ color: "var(--text-tertiary)" }}
+      >
+        {label}
+      </p>
+      <div
+        className="text-sm font-medium mt-0.5 break-words"
+        style={{ color: "var(--text-primary)" }}
+      >
+        {value}
+      </div>
+    </div>
+  );
+
+  const evidences = report.evidences ?? [];
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 20 }}
+      initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      className="max-w-4xl mx-auto p-4 sm:p-6"
+      className="max-w-5xl mx-auto p-4 sm:p-6"
     >
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex items-center justify-between gap-3 mb-5">
         <button
           onClick={onBack}
           className="flex items-center gap-2 text-sm font-medium transition-colors"
@@ -157,6 +280,25 @@ export default function ReportDetail({
           Volver
         </button>
         <div className="flex items-center gap-2">
+          {canDelete && (
+            <button
+              type="button"
+              onClick={() => setShowDeleteConfirm(true)}
+              disabled={deleting || storeLoading}
+              className="flex items-center gap-1.5 h-9 px-3 rounded-lg text-sm font-medium transition-colors hover:bg-[var(--bg-error)] disabled:opacity-50"
+              style={{
+                color: "var(--text-error)",
+                border: "1px solid var(--border-color)",
+              }}
+            >
+              {deleting ? (
+                <Loader2 size={15} className="animate-spin" />
+              ) : (
+                <Trash2 size={15} />
+              )}
+              <span className="hidden sm:inline">Eliminar reporte</span>
+            </button>
+          )}
           <span
             className="px-3 py-1.5 rounded-lg text-sm font-medium"
             style={{
@@ -169,327 +311,334 @@ export default function ReportDetail({
         </div>
       </div>
 
-      {/* Report Information */}
-      <div className="p-4 rounded-xl mb-4" style={{ backgroundColor: "var(--bg-card)", border: "1px solid var(--border-color)" }}>
-        <h2 className="text-sm font-semibold uppercase tracking-wide mb-4" style={{ color: "var(--text-tertiary)" }}>
-          Información del Reporte
-        </h2>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="flex items-center gap-3">
-            <User size={18} style={{ color: "var(--text-tertiary)" }} />
-            <div>
-              <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
-                Técnico responsable
-              </p>
-              <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-                {report.createdByName}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <Calendar size={18} style={{ color: "var(--text-tertiary)" }} />
-            <div>
-              <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
-                Fecha del servicio
-              </p>
-              <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-                {formatServiceDate(report.serviceDate)}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <Clock size={18} style={{ color: "var(--text-tertiary)" }} />
-            <div>
-              <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
-                Hora del reporte
-              </p>
-              <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-                {formatTime12(report.reportTime)}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <Clock size={18} style={{ color: "var(--text-tertiary)" }} />
-            <div>
-              <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
-                Creado el
-              </p>
-              <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-                {new Date(report.createdAt).toLocaleString("es-DO")}
-              </p>
-            </div>
-          </div>
-        </div>
+      {/* Title */}
+      <div className="mb-5">
+        <h1
+          className="text-xl sm:text-2xl font-bold"
+          style={{ color: "var(--text-primary)" }}
+        >
+          {report.clientNameOrCode}
+        </h1>
+        <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>
+          {SERVICE_TYPE_LABELS[report.serviceType]}
+          {report.serviceType === "OTROS" && report.serviceTypeOther
+            ? ` · ${report.serviceTypeOther}`
+            : ""}
+          {" · "}
+          {formatServiceDate(report.serviceDate)}
+        </p>
       </div>
 
-      {/* Client Information */}
-      <div className="p-4 rounded-xl mb-4" style={{ backgroundColor: "var(--bg-card)", border: "1px solid var(--border-color)" }}>
-        <h2 className="text-sm font-semibold uppercase tracking-wide mb-4" style={{ color: "var(--text-tertiary)" }}>
-          Información del Cliente
-        </h2>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="flex items-center gap-3">
-            <User size={18} style={{ color: "var(--text-tertiary)" }} />
-            <div>
-              <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
-                Nombre o código
-              </p>
-              <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-                {report.clientNameOrCode}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <Phone size={18} style={{ color: "var(--text-tertiary)" }} />
-            <div>
-              <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
-                Teléfono
-              </p>
-              <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-                {report.clientPhone}
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Work Details */}
-      <div className="p-4 rounded-xl mb-4" style={{ backgroundColor: "var(--bg-card)", border: "1px solid var(--border-color)" }}>
-        <h2 className="text-sm font-semibold uppercase tracking-wide mb-4" style={{ color: "var(--text-tertiary)" }}>
-          Trabajo Realizado
-        </h2>
-
-        <div className="space-y-4">
-          <div>
-            <p className="text-xs mb-1" style={{ color: "var(--text-tertiary)" }}>
-              Tipo de servicio
-            </p>
-            <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-              {SERVICE_TYPE_LABELS[report.serviceType]}
-            </p>
-            {report.serviceType === "OTROS" && report.serviceTypeOther && (
-              <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>
-                {report.serviceTypeOther}
-              </p>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <p className="text-xs mb-1" style={{ color: "var(--text-tertiary)" }}>
-                Hora de llegada
-              </p>
-              <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-                {formatTime12(report.arrivalTime)}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-xs mb-1" style={{ color: "var(--text-tertiary)" }}>
-                Hora de salida
-              </p>
-              <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-                {formatTime12(report.departureTime)}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-xs mb-1" style={{ color: "var(--text-tertiary)" }}>
-                Monto cobrado
-              </p>
-              <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-                {report.amountCharged
-                  ? `$${report.amountCharged.toFixed(2)}`
-                  : "No especificado"}
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Location and Evidence */}
-      <div className="p-4 rounded-xl mb-4" style={{ backgroundColor: "var(--bg-card)", border: "1px solid var(--border-color)" }}>
-        <h2 className="text-sm font-semibold uppercase tracking-wide mb-4" style={{ color: "var(--text-tertiary)" }}>
-          Ubicación y Evidencias
-        </h2>
-
-        <div className="mb-4">
-          <div className="flex items-center gap-3">
-            <MapPin size={18} style={{ color: "var(--text-tertiary)" }} />
-            <div className="flex-1">
-              <p className="text-xs mb-1" style={{ color: "var(--text-tertiary)" }}>
-                Ubicación GPS
-              </p>
-              <a
-                href={
-                  report.locationGPS.startsWith("http")
-                    ? report.locationGPS
-                    : `https://www.google.com/maps?q=${encodeURIComponent(report.locationGPS)}`
-                }
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-sm font-medium transition-colors hover:underline inline-flex items-center gap-1.5"
-                style={{ color: "var(--text-link)" }}
-              >
-                <ExternalLink size={14} />
-                Abrir en Google Maps
-              </a>
-            </div>
-          </div>
-        </div>
-
-        <div className="space-y-4">
-          {report.evidences.map((evidence) => (
-            <div
-              key={evidence.id}
-              className="p-3 rounded-lg"
-              style={{ backgroundColor: "var(--bg-secondary)" }}
-            >
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-2">
-                  {isImage(evidence.fileType) ? (
-                    <ImageIcon size={16} style={{ color: "var(--text-tertiary)" }} />
-                  ) : isVideo(evidence.fileType) ? (
-                    <Video size={16} style={{ color: "var(--text-tertiary)" }} />
-                  ) : (
-                    <Download size={16} style={{ color: "var(--text-tertiary)" }} />
-                  )}
-                  <span className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-                    {evidence.type === "location_photo"
-                      ? "Foto del lugar"
-                      : "Evidencia del trabajo"}
-                  </span>
-                </div>
-                <span className="text-xs" style={{ color: "var(--text-tertiary)" }}>
-                  {formatFileSize(evidence.fileSize)}
-                </span>
-              </div>
-
-              {isImage(evidence.fileType) ? (
-                <div className="relative">
-                  <img
-                    src={evidence.url}
-                    alt={evidence.fileName}
-                    className="w-full h-48 object-cover rounded-lg cursor-pointer"
-                    onClick={() => setFullscreenImage(evidence.url)}
-                  />
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* Main column */}
+        <div className="lg:col-span-2 space-y-4">
+          {/* Cliente */}
+          <section className="p-4 rounded-xl" style={cardStyle}>
+            {sectionTitle("Cliente")}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {field("Nombre o código", report.clientNameOrCode)}
+              {field(
+                "Teléfono",
+                report.clientPhone ? (
                   <a
-                    href={evidence.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="absolute top-2 right-2 p-2 rounded-lg transition-colors"
-                    style={{ backgroundColor: "rgba(0,0,0,0.5)", color: "white" }}
+                    href={`tel:${report.clientPhone.replace(/\s/g, "")}`}
+                    className="hover:underline"
+                    style={{ color: "var(--text-link)" }}
                   >
-                    <Download size={16} />
+                    {report.clientPhone}
                   </a>
-                </div>
-              ) : isVideo(evidence.fileType) ? (
-                <video
-                  src={evidence.url}
-                  controls
-                  className="w-full rounded-lg"
-                  style={{ maxHeight: "400px" }}
-                />
-              ) : (
-                <a
-                  href={evidence.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-2 text-sm font-medium transition-colors"
-                  style={{ color: "var(--text-link)" }}
-                >
-                  <Download size={16} />
-                  Descargar {evidence.fileName}
-                </a>
+                ) : (
+                  "—"
+                ),
               )}
             </div>
-          ))}
-        </div>
-      </div>
+          </section>
 
-      {/* Result */}
-      <div className="p-4 rounded-xl mb-4" style={{ backgroundColor: "var(--bg-card)", border: "1px solid var(--border-color)" }}>
-        <h2 className="text-sm font-semibold uppercase tracking-wide mb-4" style={{ color: "var(--text-tertiary)" }}>
-          Resultado
-        </h2>
+          {/* Trabajo realizado */}
+          <section className="p-4 rounded-xl" style={cardStyle}>
+            {sectionTitle("Trabajo realizado")}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              {field("Llegada", formatTime12(report.arrivalTime))}
+              {field("Salida", formatTime12(report.departureTime))}
+              {field(
+                "Monto cobrado",
+                report.amountCharged != null
+                  ? `$${report.amountCharged.toFixed(2)}`
+                  : "No registrado",
+              )}
+              {field("Duración", serviceDuration ?? "—")}
+            </div>
+          </section>
 
-        <div className="flex items-center gap-3">
-          {report.result === "TERMINADO" ? (
-            <CheckCircle size={24} style={{ color: RESULT_COLORS.TERMINADO }} />
-          ) : (
-            <AlertCircle size={24} style={{ color: RESULT_COLORS[report.result] }} />
-          )}
-          <div>
-            <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-              {RESULT_LABELS[report.result]}
-            </p>
-            {report.result === "OTROS" && report.resultOther && (
-              <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>
-                {report.resultOther}
+          {/* Evidencias */}
+          <section className="p-4 rounded-xl" style={cardStyle}>
+            {sectionTitle(`Evidencias (${evidences.length})`)}
+            {evidences.length === 0 ? (
+              <p
+                className="text-sm"
+                style={{ color: "var(--text-tertiary)" }}
+              >
+                Este reporte no tiene archivos adjuntos.
               </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {evidences.map((evidence) => (
+                  <div
+                    key={evidence.id}
+                    className="rounded-lg overflow-hidden"
+                    style={{ backgroundColor: "var(--bg-secondary)" }}
+                  >
+                    <div className="flex items-center justify-between px-3 py-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {isImage(evidence.fileType) ? (
+                          <ImageIcon
+                            size={15}
+                            style={{ color: "var(--text-tertiary)" }}
+                          />
+                        ) : isVideo(evidence.fileType) ? (
+                          <Video
+                            size={15}
+                            style={{ color: "var(--text-tertiary)" }}
+                          />
+                        ) : (
+                          <FileText
+                            size={15}
+                            style={{ color: "var(--text-tertiary)" }}
+                          />
+                        )}
+                        <span
+                          className="text-xs font-medium truncate"
+                          style={{ color: "var(--text-primary)" }}
+                        >
+                          {evidence.type === "location_photo"
+                            ? "Foto del lugar"
+                            : "Evidencia del trabajo"}
+                        </span>
+                      </div>
+                      <span
+                        className="text-[11px] flex-shrink-0 ml-2"
+                        style={{ color: "var(--text-tertiary)" }}
+                      >
+                        {formatFileSize(evidence.fileSize)}
+                      </span>
+                    </div>
+
+                    {isImage(evidence.fileType) ? (
+                      <div className="relative">
+                        <img
+                          src={evidence.url}
+                          alt={evidence.fileName}
+                          className="w-full h-56 object-contain cursor-zoom-in"
+                          onClick={() => setFullscreenImage(evidence.url)}
+                        />
+                        <a
+                          href={evidence.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="absolute top-2 right-2 p-2 rounded-lg transition-colors"
+                          style={{
+                            backgroundColor: "rgba(0,0,0,0.55)",
+                            color: "white",
+                          }}
+                          aria-label="Descargar imagen"
+                        >
+                          <Download size={15} />
+                        </a>
+                      </div>
+                    ) : isVideo(evidence.fileType) ? (
+                      <video
+                        src={evidence.url}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="w-full object-contain"
+                        style={{ maxHeight: "420px", backgroundColor: "#000" }}
+                      />
+                    ) : (
+                      <a
+                        href={evidence.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex items-center gap-2 px-3 py-3 text-sm font-medium transition-colors hover:underline"
+                        style={{ color: "var(--text-link)" }}
+                      >
+                        <Download size={16} />
+                        Descargar {evidence.fileName}
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
-          </div>
-        </div>
+          </section>
 
-        <div className="mt-4 p-3 rounded-lg" style={{ backgroundColor: "var(--bg-secondary)" }}>
-          <p className="text-xs mb-1" style={{ color: "var(--text-tertiary)" }}>
-            Declaración confirmada
-          </p>
-          <p className="text-sm" style={{ color: "var(--text-primary)" }}>
-            La información suministrada corresponde al trabajo realizado y las evidencias adjuntas corresponden a los servicios reportados.
-          </p>
-          <p className="text-xs mt-2" style={{ color: "var(--text-tertiary)" }}>
-            Confirmado el {new Date(report.declarationConfirmedAt).toLocaleString("es-DO")}
-          </p>
-        </div>
-      </div>
-
-      {/* Task Linking */}
-      {report.linkedTaskId && (
-        <div className="p-4 rounded-xl mb-4" style={{ backgroundColor: "var(--bg-card)", border: "1px solid var(--border-color)" }}>
-          <h2 className="text-sm font-semibold uppercase tracking-wide mb-4" style={{ color: "var(--text-tertiary)" }}>
-            Vinculación
-          </h2>
-
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <LinkIcon size={18} style={{ color: "var(--text-link)" }} />
-              <div>
-                <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
-                  Vinculado a tarea
+          {/* Resultado */}
+          <section className="p-4 rounded-xl" style={cardStyle}>
+            {sectionTitle("Resultado")}
+            <div className="flex items-start gap-3">
+              {report.result === "TERMINADO" ? (
+                <CheckCircle
+                  size={22}
+                  className="flex-shrink-0 mt-0.5"
+                  style={{ color: RESULT_COLORS.TERMINADO }}
+                />
+              ) : (
+                <AlertCircle
+                  size={22}
+                  className="flex-shrink-0 mt-0.5"
+                  style={{ color: RESULT_COLORS[report.result] }}
+                />
+              )}
+              <div className="min-w-0">
+                <p
+                  className="text-sm font-semibold"
+                  style={{ color: "var(--text-primary)" }}
+                >
+                  {RESULT_LABELS[report.result]}
                 </p>
-                <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-                  {report.linkedTaskTitle || report.linkedTaskId}
-                </p>
-                {report.linkedTaskListName && (
-                  <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
-                    {report.linkedTaskListName}
+                {report.result === "OTROS" && report.resultOther && (
+                  <p
+                    className="text-sm mt-1"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {report.resultOther}
                   </p>
                 )}
               </div>
             </div>
-            {onNavigateToTask && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() =>
-                  onNavigateToTask(
-                    report.linkedTaskListId || report.linkedTaskId!,
-                  )
-                }
-              >
-                Ver tarea
-              </Button>
-            )}
-          </div>
+          </section>
         </div>
-      )}
+
+        {/* Side column */}
+        <div className="space-y-4">
+          {/* Datos del reporte */}
+          <section className="p-4 rounded-xl" style={cardStyle}>
+            {sectionTitle("Reporte")}
+            <div className="space-y-3">
+              {field("Técnico", report.createdByName)}
+              {field("Fecha del servicio", formatServiceDate(report.serviceDate))}
+              {field("Hora del reporte", formatTime12(report.reportTime))}
+              {field(
+                "Enviado",
+                new Date(report.createdAt).toLocaleString("es-DO", {
+                  day: "numeric",
+                  month: "short",
+                  hour: "numeric",
+                  minute: "2-digit",
+                }),
+              )}
+              {report.submissionStatus === "uploading" && (
+                <p
+                  className="text-xs font-medium"
+                  style={{ color: "var(--text-warning, #b45309)" }}
+                >
+                  Envío incompleto: este reporte aún tiene archivos pendientes
+                  de subir.
+                </p>
+              )}
+            </div>
+          </section>
+
+          {/* Ubicación */}
+          {report.locationGPS && (
+            <section className="p-4 rounded-xl" style={cardStyle}>
+              {sectionTitle("Ubicación")}
+              <div className="flex items-start gap-2.5">
+                <MapPin
+                  size={17}
+                  className="flex-shrink-0 mt-0.5"
+                  style={{ color: "var(--text-tertiary)" }}
+                />
+                <div className="min-w-0 flex-1">
+                  <p
+                    className="text-xs break-all"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {report.locationGPS}
+                  </p>
+                  {mapsHref && (
+                    <a
+                      href={mapsHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-2 inline-flex items-center gap-1.5 text-sm font-medium"
+                      style={{ color: "var(--text-link)" }}
+                    >
+                      <ExternalLink size={14} />
+                      Abrir en Google Maps
+                    </a>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Tarea vinculada */}
+          {report.linkedTaskId && (
+            <section className="p-4 rounded-xl" style={cardStyle}>
+              {sectionTitle("Tarea vinculada")}
+              <div className="flex items-start gap-2.5">
+                <LinkIcon
+                  size={17}
+                  className="flex-shrink-0 mt-0.5"
+                  style={{ color: "var(--text-link)" }}
+                />
+                <div className="min-w-0 flex-1">
+                  <p
+                    className="text-sm font-medium break-words"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {report.linkedTaskTitle || "Tarea vinculada"}
+                  </p>
+                  {report.linkedTaskListName && (
+                    <p
+                      className="text-xs mt-0.5"
+                      style={{ color: "var(--text-tertiary)" }}
+                    >
+                      {report.linkedTaskListName}
+                    </p>
+                  )}
+                  {onNavigateToTask && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="mt-2"
+                      onClick={() => onNavigateToTask(report)}
+                    >
+                      Ver tarea
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* Declaración */}
+          <section
+            className="p-4 rounded-xl text-xs leading-relaxed"
+            style={{ ...cardStyle, color: "var(--text-tertiary)" }}
+          >
+            <div className="flex items-start gap-2">
+              <CheckCircle size={15} className="flex-shrink-0 mt-0.5" />
+              <div>
+                <p>
+                  El técnico confirmó que la información corresponde al trabajo
+                  realizado y que las evidencias adjuntas pertenecen a este
+                  servicio.
+                </p>
+                {report.declarationConfirmedAt && (
+                  <p className="mt-1.5">
+                    Confirmado el{" "}
+                    {new Date(report.declarationConfirmedAt).toLocaleString(
+                      "es-DO",
+                    )}
+                  </p>
+                )}
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
 
       {/* Fullscreen Image Modal */}
       <AnimatePresence>
@@ -504,18 +653,37 @@ export default function ReportDetail({
             <button
               className="absolute top-4 right-4 p-2 rounded-full transition-colors hover:bg-white/20"
               style={{ color: "white" }}
+              aria-label="Cerrar"
             >
               <X size={24} />
             </button>
             <img
               src={fullscreenImage}
-              alt="Fullscreen"
+              alt="Evidencia del reporte"
               className="max-w-full max-h-full object-contain"
               onClick={(e) => e.stopPropagation()}
             />
           </motion.div>
         )}
       </AnimatePresence>
+
+      <ConfirmDeleteDialog
+        isOpen={showDeleteConfirm}
+        onClose={() => setShowDeleteConfirm(false)}
+        onConfirm={handleDelete}
+        loading={deleting}
+        title="Eliminar reporte"
+        message={
+          <>
+            Se eliminará el reporte de{" "}
+            <strong>{report.clientNameOrCode}</strong> junto con sus{" "}
+            {evidences.length}{" "}
+            {evidences.length === 1 ? "archivo adjunto" : "archivos adjuntos"}.
+            Esta acción no se puede deshacer.
+          </>
+        }
+        confirmLabel="Eliminar"
+      />
     </motion.div>
   );
 }

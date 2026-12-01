@@ -64,6 +64,7 @@ import type { SubcollectionTeamMember } from "@/lib/firestore";
 import FormList from "@/components/forms/FormList";
 import ReportsList from "@/components/reports/ReportsList";
 import ReportDetail from "@/components/reports/ReportDetail";
+import { openLinkedReportTask } from "@/lib/reportNavigation";
 import { useFormStore } from "@/stores/formStore";
 
 interface MemberProfile extends UserType {
@@ -1380,11 +1381,13 @@ export default function TeamDetailPage() {
               <ReportDetail
                 reportId={reportDetailId}
                 onBack={() => setReportDetailId(null)}
-                onNavigateToTask={(listId) => router.push(`/lists/${listId}`)}
+                onNavigateToTask={(report) =>
+                  void openLinkedReportTask(report, router)
+                }
+                onDeleted={() => setReportDetailId(null)}
               />
             ) : (
               <ReportsList
-                viewMode="supervision"
                 fixedTeamId={teamId}
                 onReportClick={(report) => setReportDetailId(report.id)}
               />

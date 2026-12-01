@@ -10,11 +10,8 @@ import {
   subscribeToAllReports,
   subscribeToReportsByTask,
 } from "@/lib/firestore";
-import {
-  uploadReportEvidence,
-  deleteReportEvidence,
-} from "@/lib/storage";
-import type { TechnicianReport, ReportEvidence } from "@/types";
+import { deleteReportEvidence } from "@/lib/storage";
+import type { TechnicianReport } from "@/types";
 import { Unsubscribe } from "firebase/firestore";
 import { useAuthStore } from "./authStore";
 
@@ -33,7 +30,7 @@ interface ReportState {
   unloadReportsByTask: (taskId: string) => void;
   createReport: (report: Omit<TechnicianReport, "id" | "createdAt">) => Promise<string>;
   updateReport: (reportId: string, updates: Partial<TechnicianReport>) => Promise<void>;
-  deleteReport: (reportId: string) => Promise<void>;
+  deleteReport: (report: TechnicianReport) => Promise<void>;
   getReport: (reportId: string) => Promise<TechnicianReport | null>;
   setCurrentReport: (report: TechnicianReport | null) => void;
   clearAll: () => void;
@@ -148,10 +145,16 @@ export const useReportStore = create<ReportState>((set, get) => ({
     }
   },
 
-  deleteReport: async (reportId) => {
+  deleteReport: async (report) => {
     set({ isLoading: true });
     try {
-      await deleteTechnicianReport(reportId);
+      // Remove every evidence file from Storage first (best-effort: a
+      // missing/undeletable file must not block removing the document).
+      const paths = (report.evidences ?? [])
+        .map((e) => e.storagePath)
+        .filter((p): p is string => !!p);
+      await Promise.allSettled(paths.map((p) => deleteReportEvidence(p)));
+      await deleteTechnicianReport(report.id);
     } catch (error) {
       console.error("[deleteReport] Error:", error);
       throw error;
