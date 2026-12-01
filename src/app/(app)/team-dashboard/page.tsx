@@ -453,7 +453,7 @@ export default function TeamDashboardPage() {
     unsubscribeFromGoals,
     createGoal,
   } = useTeamStore();
-  const { tasks } = useTaskStore();
+  const tasks = useTaskStore((s) => s.tasks);
   const { getUserLists } = useListStore();
   const [selectedPeriod, setSelectedPeriod] = useState<
     "today" | "week" | "month" | "year"

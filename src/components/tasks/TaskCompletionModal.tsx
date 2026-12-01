@@ -25,8 +25,8 @@ export default function TaskCompletionModal({
   onConfirm,
   listMembers,
 }: TaskCompletionModalProps) {
-  const { user } = useAuthStore();
-  const { completeTask } = useTaskStore();
+  const user = useAuthStore((s) => s.user);
+  const completeTask = useTaskStore((s) => s.completeTask);
   const [selectedPerformer, setSelectedPerformer] = useState<string | null>(
     null,
   );

@@ -17,6 +17,7 @@ import {
   subscribeToUser,
 } from "@/lib/firestore";
 import type { User } from "@/types";
+import type { Unsubscribe } from "firebase/firestore";
 
 interface AuthState {
   user: User | null;
@@ -120,6 +121,10 @@ export const useAuthStore = create<AuthState>()(
   ),
 );
 
+// Single active user-profile listener — replaced on every auth change so
+// sign-in/sign-out cycles never stack duplicate Firestore listeners.
+let userProfileUnsubscribe: Unsubscribe | null = null;
+
 // Initialize auth state listener
 export const initAuthListener = () => {
   if (process.env.NEXT_PUBLIC_UI_PREVIEW === "1") {
@@ -162,12 +167,15 @@ export const initAuthListener = () => {
         isLoading: false,
       });
 
-      subscribeToUser(firebaseUser.uid, (updatedUser) => {
+      userProfileUnsubscribe?.();
+      userProfileUnsubscribe = subscribeToUser(firebaseUser.uid, (updatedUser) => {
         if (updatedUser) {
           useAuthStore.setState({ user: updatedUser });
         }
       });
     } else {
+      userProfileUnsubscribe?.();
+      userProfileUnsubscribe = null;
       useAuthStore.setState({
         user: null,
         firebaseUser: null,

@@ -24,7 +24,7 @@ export default function Header({
   showBackButton = false,
   onBackClick,
 }: HeaderProps) {
-  const { openSidebar } = useUIStore();
+  const openSidebar = useUIStore((s) => s.openSidebar);
 
   return (
     <header

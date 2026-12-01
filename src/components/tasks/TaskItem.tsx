@@ -5,8 +5,14 @@ import { Task, MemberRole } from "@/types";
 import TaskCardAttachments from "@/components/attachments/TaskCardAttachments";
 import { useTaskStore } from "@/stores/taskStore";
 import { useAuthStore } from "@/stores/authStore";
-import { canCompleteTask, canEditTask } from "@/lib/permissions";
+import {
+  canCompleteTask,
+  canEditTask,
+  canDeleteTask,
+} from "@/lib/permissions";
 import { showToast } from "@/stores/toastStore";
+import RowMenu from "@/components/ui/RowMenu";
+import ConfirmDeleteDialog from "@/components/ui/ConfirmDeleteDialog";
 import { getPriorityConfig } from "@/lib/priority";
 import { motion } from "framer-motion";
 import TaskCompletionModal from "./TaskCompletionModal";
@@ -28,6 +34,8 @@ import {
   X,
   Square,
   CheckSquare,
+  Eye,
+  Trash2,
 } from "lucide-react";
 import type { DragHandleProps } from "./SortableTaskContainer";
 import { cn } from "@/lib/utils";
@@ -154,14 +162,19 @@ function TaskItem({
   const [savingTitle, setSavingTitle] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const [showCompletionModal, setShowCompletionModal] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const skipClickRef = useRef(false);
 
-  const { user } = useAuthStore();
-  const { uncompleteTask, updateTask } = useTaskStore();
+  const user = useAuthStore((s) => s.user);
+  const uncompleteTask = useTaskStore((s) => s.uncompleteTask);
+  const updateTask = useTaskStore((s) => s.updateTask);
+  const deleteTask = useTaskStore((s) => s.deleteTask);
 
   const isCompleted = task.status === "completed";
   const canComplete = canCompleteTask(role);
   const canEditTitle = canEditTask(role) && !selectionMode;
+  const canDelete = canDeleteTask(role) && !selectionMode;
 
   // ---- Quick title edit (inline, no modal) ----
   const startEditTitle = (e: React.MouseEvent) => {
@@ -245,6 +258,24 @@ function TaskItem({
       uncompleteTask(task.id, user.id);
     } else {
       setShowCompletionModal(true);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (isDeleting) return;
+    setIsDeleting(true);
+    try {
+      await deleteTask(task.id);
+      setShowDeleteConfirm(false);
+      showToast({ variant: "success", message: "Tarea eliminada" });
+    } catch (error) {
+      console.error("[TaskItem] delete failed:", error);
+      showToast({
+        variant: "error",
+        message: "No se pudo eliminar la tarea. Inténtalo de nuevo.",
+      });
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -486,6 +517,35 @@ function TaskItem({
                 )}
               </>
             )}
+            {!selectionMode && !editingTitle && (
+              <div className="flex-shrink-0 -mr-1 mt-0.5">
+                <RowMenu
+                  label="Acciones de la tarea"
+                  items={[
+                    {
+                      label: "Ver detalle",
+                      icon: <Eye size={15} />,
+                      onSelect: () => setShowDetailPanel(true),
+                    },
+                    {
+                      label: "Editar",
+                      icon: <Pencil size={15} />,
+                      onSelect: () => setShowDetailPanel(true),
+                    },
+                    ...(canDelete
+                      ? [
+                          {
+                            label: "Eliminar tarea",
+                            icon: <Trash2 size={15} />,
+                            danger: true,
+                            onSelect: () => setShowDeleteConfirm(true),
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
+              </div>
+            )}
           </div>
 
           {/* Description */}
@@ -587,6 +647,19 @@ function TaskItem({
         taskTitle={task.title}
         onConfirm={() => setShowCompletionModal(false)}
         listMembers={listMembers}
+      />
+
+      <ConfirmDeleteDialog
+        isOpen={showDeleteConfirm}
+        onClose={() => setShowDeleteConfirm(false)}
+        onConfirm={handleDelete}
+        loading={isDeleting}
+        title="Eliminar tarea"
+        message={
+          <>
+            ¿Eliminar &quot;{task.title}&quot;? Esta acción no se puede deshacer.
+          </>
+        }
       />
     </>
   );

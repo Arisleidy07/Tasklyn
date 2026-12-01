@@ -19,10 +19,12 @@ import {
   Loader2,
   Plus,
   Trash2,
+  Eye,
   Image as ImageIcon,
   Video,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import RowMenu from "@/components/ui/RowMenu";
 
 interface ReportsListProps {
   onReportClick?: (report: TechnicianReport) => void;
@@ -560,21 +562,28 @@ export default function ReportsList({
                 }}
                 onClick={() => onReportClick?.(report)}
               >
-                {canDeleteReport(report) && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setDeleteTarget(report);
-                    }}
-                    className="absolute top-3 right-3 w-8 h-8 rounded-lg flex items-center justify-center transition-colors hover:bg-[var(--bg-error)]"
-                    style={{ color: "var(--text-tertiary)" }}
-                    aria-label="Eliminar reporte"
-                    title="Eliminar reporte"
-                  >
-                    <Trash2 size={16} />
-                  </button>
-                )}
+                <div className="absolute top-2.5 right-2.5">
+                  <RowMenu
+                    label="Acciones del reporte"
+                    items={[
+                      {
+                        label: "Ver reporte",
+                        icon: <Eye size={15} />,
+                        onSelect: () => onReportClick?.(report),
+                      },
+                      ...(canDeleteReport(report)
+                        ? [
+                            {
+                              label: "Eliminar reporte",
+                              icon: <Trash2 size={15} />,
+                              danger: true,
+                              onSelect: () => setDeleteTarget(report),
+                            },
+                          ]
+                        : []),
+                    ]}
+                  />
+                </div>
 
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex-1 min-w-0 pr-8">
@@ -608,7 +617,7 @@ export default function ReportsList({
                     </div>
 
                     <h3
-                      className="text-sm font-medium mb-1 truncate"
+                      className="text-sm font-medium mb-1 line-clamp-2 break-words"
                       style={{ color: "var(--text-primary)" }}
                     >
                       {report.clientNameOrCode}

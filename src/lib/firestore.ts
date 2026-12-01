@@ -46,6 +46,7 @@ import {
   deleteField,
   DocumentReference,
   DocumentData,
+  QueryDocumentSnapshot,
   Unsubscribe,
   arrayUnion,
   increment,
@@ -89,6 +90,13 @@ export interface SubcollectionTeamMember {
 // ============================================
 // Helpers
 // ============================================
+
+const isDev = process.env.NODE_ENV !== "production";
+
+/** Debug logging — compiled out of production bundles' hot paths. */
+const debugLog = (...args: unknown[]): void => {
+  if (isDev) debugLog(...args);
+};
 
 const toDate = (timestamp: unknown): string => {
   if (!timestamp) return new Date().toISOString();
@@ -185,7 +193,7 @@ export const subscribeToUser = (
   userId: string,
   callback: (user: User | null) => void,
 ): Unsubscribe => {
-  console.log("👤 Setting up user subscription:", userId);
+  debugLog("👤 Setting up user subscription:", userId);
   const userRef = doc(db, "users", userId);
   return onSnapshot(
     userRef,
@@ -394,14 +402,14 @@ export const reorderLists = async (
 
 // Fetch all lists for a user (one-time fetch from server, for manual refresh)
 export const getUserLists = async (userId: string): Promise<TaskList[]> => {
-  console.log(`[getUserLists] Fetching lists for user ${userId} from server`);
+  debugLog(`[getUserLists] Fetching lists for user ${userId} from server`);
   const q = query(
     listsCollection,
     where("memberIds", "array-contains", userId),
   );
 
   const snap = await getDocsFromServer(q);
-  console.log(`[getUserLists] Found ${snap.docs.length} lists from server`);
+  debugLog(`[getUserLists] Found ${snap.docs.length} lists from server`);
 
   return snap.docs.map((doc) => {
     const data = doc.data();
@@ -420,7 +428,7 @@ export const subscribeToUserLists = (
   userId: string,
   callback: (lists: TaskList[]) => void,
 ): Unsubscribe => {
-  console.log("👂 Setting up subscription for user lists:", userId);
+  debugLog("👂 Setting up subscription for user lists:", userId);
   const q = query(
     listsCollection,
     where("memberIds", "array-contains", userId),
@@ -429,7 +437,7 @@ export const subscribeToUserLists = (
   return onSnapshot(
     q,
     (snap) => {
-      console.log("📦 User lists snapshot received:", {
+      debugLog("📦 User lists snapshot received:", {
         docCount: snap.docs.length,
         userId,
         metadata: snap.metadata,
@@ -458,7 +466,7 @@ export const subscribeToUserLists = (
           customNames: data.customNames || {},
         } as TaskList;
 
-        console.log("📋 List in subscription:", {
+        debugLog("📋 List in subscription:", {
           id: list.id,
           name: list.name,
           type: list.type,
@@ -475,11 +483,11 @@ export const subscribeToUserLists = (
         (l) =>
           l.type === "shared" && l.members.some((m) => m.userId === userId),
       );
-      console.log(
+      debugLog(
         "🤝 Shared lists for this user:",
         sharedLists.map((l) => ({ id: l.id, name: l.name })),
       );
-      console.log(
+      debugLog(
         "🚀 Calling callback with lists:",
         lists.map((l) => ({ id: l.id, name: l.name, type: l.type })),
       );
@@ -609,6 +617,26 @@ export const deleteTask = async (taskId: string): Promise<void> => {
   await deleteDoc(doc(db, "tasks", taskId));
 };
 
+/**
+ * Persist task ordering in write batches (max 450 ops per commit).
+ * Replaces one updateDoc per task — a single commit produces a single
+ * listener notification instead of N.
+ */
+export const updateTasksOrder = async (
+  updates: { id: string; order: number }[],
+): Promise<void> => {
+  for (let i = 0; i < updates.length; i += 450) {
+    const batch = writeBatch(db);
+    updates.slice(i, i + 450).forEach(({ id, order }) => {
+      batch.update(doc(db, "tasks", id), {
+        order,
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  }
+};
+
 export const deleteTasksByList = async (listId: string): Promise<void> => {
   const q = query(tasksCollection, where("listId", "==", listId));
   const snap = await getDocs(q);
@@ -648,33 +676,47 @@ export const getTaskSummary = async (
 };
 
 // Subscribe to tasks for a list (real-time)
+// Uses docChanges() + a per-listener cache so unchanged documents keep their
+// object identity across snapshots — this lets React.memo / useMemo downstream
+// skip re-rendering tasks that did not actually change, and avoids re-mapping
+// every document on every snapshot.
 export const subscribeToListTasks = (
   listId: string,
   callback: (tasks: Task[]) => void,
 ): Unsubscribe => {
-  console.log("📋 Setting up tasks subscription for list:", listId);
+  debugLog("📋 Setting up tasks subscription for list:", listId);
   const q = query(tasksCollection, where("listId", "==", listId));
+  const cache = new Map<string, Task>();
+
+  const toTask = (d: QueryDocumentSnapshot): Task => {
+    const data = d.data();
+    return {
+      ...data,
+      id: d.id,
+      createdAt: toDate(data.createdAt),
+      completedAt: data.completedAt ? toDate(data.completedAt) : null,
+      history: (data.history || []).map((h: DocumentData) => ({
+        ...h,
+        performedAt:
+          typeof h.performedAt === "string"
+            ? h.performedAt
+            : toDate(h.performedAt),
+      })),
+    } as Task;
+  };
 
   return onSnapshot(
     q,
     (snap) => {
-      console.log("📦 Tasks snapshot received:", snap.docs.length);
-      const tasks = snap.docs.map((doc) => {
-        const data = doc.data();
-        return {
-          ...data,
-          id: doc.id,
-          createdAt: toDate(data.createdAt),
-          completedAt: data.completedAt ? toDate(data.completedAt) : null,
-          history: (data.history || []).map((h: DocumentData) => ({
-            ...h,
-            performedAt:
-              typeof h.performedAt === "string"
-                ? h.performedAt
-                : toDate(h.performedAt),
-          })),
-        } as Task;
-      });
+      debugLog("📦 Tasks snapshot received:", snap.docs.length);
+      for (const change of snap.docChanges()) {
+        if (change.type === "removed") {
+          cache.delete(change.doc.id);
+        } else {
+          cache.set(change.doc.id, toTask(change.doc));
+        }
+      }
+      const tasks = Array.from(cache.values());
       tasks.sort((a, b) => {
         const ao = a.order ?? Number.MAX_SAFE_INTEGER;
         const bo = b.order ?? Number.MAX_SAFE_INTEGER;
@@ -975,7 +1017,7 @@ export const createTeam = async (
     streak: 0,
   });
 
-  console.log("✅ Team created with full configuration:", teamRef.id);
+  debugLog("✅ Team created with full configuration:", teamRef.id);
   return teamRef.id;
 };
 
@@ -1068,7 +1110,7 @@ export const updateTeam = async (
 };
 
 export const deleteTeam = async (teamId: string): Promise<void> => {
-  console.log(`[deleteTeam] Starting deletion for team: ${teamId}`);
+  debugLog(`[deleteTeam] Starting deletion for team: ${teamId}`);
 
   const MAX_BATCH_SIZE = 450; // Stay under the 500 limit for safety
 
@@ -1078,7 +1120,7 @@ export const deleteTeam = async (teamId: string): Promise<void> => {
 
   const commitIfNeeded = async () => {
     if (operationCount >= MAX_BATCH_SIZE) {
-      console.log(
+      debugLog(
         `[deleteTeam] Committing batch with ${operationCount} operations`,
       );
       await currentBatch.commit();
@@ -1091,7 +1133,7 @@ export const deleteTeam = async (teamId: string): Promise<void> => {
     // 1. Delete all lists for this team and their tasks
     const listsQuery = query(listsCollection, where("teamId", "==", teamId));
     const listsSnap = await getDocs(listsQuery);
-    console.log(`[deleteTeam] Found ${listsSnap.docs.length} lists to delete`);
+    debugLog(`[deleteTeam] Found ${listsSnap.docs.length} lists to delete`);
 
     for (const listDoc of listsSnap.docs) {
       // Delete tasks for this list
@@ -1152,7 +1194,7 @@ export const deleteTeam = async (teamId: string): Promise<void> => {
     // 3. Delete all activity entries for this team
     const activityQuery = query(collection(db, "teams", teamId, "activity"));
     const activitySnap = await getDocs(activityQuery);
-    console.log(
+    debugLog(
       `[deleteTeam] Found ${activitySnap.docs.length} activity entries to delete`,
     );
     for (const activityDoc of activitySnap.docs) {
@@ -1164,7 +1206,7 @@ export const deleteTeam = async (teamId: string): Promise<void> => {
     // 4. Delete all members subcollection docs
     const membersSubQuery = collection(db, "teams", teamId, "members");
     const membersSubSnap = await getDocs(membersSubQuery);
-    console.log(
+    debugLog(
       `[deleteTeam] Found ${membersSubSnap.docs.length} member docs to delete`,
     );
     for (const memberDoc of membersSubSnap.docs) {
@@ -1185,7 +1227,7 @@ export const deleteTeam = async (teamId: string): Promise<void> => {
     // 6. Delete all goals for this team
     const goalsQuery = query(goalsCollection, where("teamId", "==", teamId));
     const goalsSnap = await getDocs(goalsQuery);
-    console.log(`[deleteTeam] Found ${goalsSnap.docs.length} goals to delete`);
+    debugLog(`[deleteTeam] Found ${goalsSnap.docs.length} goals to delete`);
     for (const goalDoc of goalsSnap.docs) {
       currentBatch.delete(goalDoc.ref);
       operationCount++;
@@ -1198,7 +1240,7 @@ export const deleteTeam = async (teamId: string): Promise<void> => {
       where("teamId", "==", teamId),
     );
     const achievementsSnap = await getDocs(achievementsQuery);
-    console.log(
+    debugLog(
       `[deleteTeam] Found ${achievementsSnap.docs.length} achievements to delete`,
     );
     for (const achievementDoc of achievementsSnap.docs) {
@@ -1226,13 +1268,13 @@ export const deleteTeam = async (teamId: string): Promise<void> => {
 
     // Commit final batch
     if (operationCount > 0) {
-      console.log(
+      debugLog(
         `[deleteTeam] Committing final batch with ${operationCount} operations`,
       );
       await currentBatch.commit();
     }
 
-    console.log(`✅ Team deleted successfully: ${teamId}`);
+    debugLog(`✅ Team deleted successfully: ${teamId}`);
   } catch (error) {
     console.error(`❌ [deleteTeam] Error deleting team ${teamId}:`, error);
     throw new Error(
@@ -1419,7 +1461,7 @@ export const migrateTeamMembersToSubcollection = async (
   const members: TeamMember[] = data.members || [];
 
   if (members.length === 0) {
-    console.log(`[migrate] Team ${teamId} has no members to migrate`);
+    debugLog(`[migrate] Team ${teamId} has no members to migrate`);
     return;
   }
 
@@ -1451,14 +1493,14 @@ export const migrateTeamMembersToSubcollection = async (
   });
 
   await batch.commit();
-  console.log(`✅ Migrated ${members.length} members for team ${teamId}`);
+  debugLog(`✅ Migrated ${members.length} members for team ${teamId}`);
 };
 
 export const subscribeToUserTeams = (
   userId: string,
   callback: (teams: Team[]) => void,
 ): Unsubscribe => {
-  console.log("👥 Setting up teams subscription for user:", userId);
+  debugLog("👥 Setting up teams subscription for user:", userId);
   const q = query(
     teamsCollection,
     where("memberIds", "array-contains", userId),
@@ -1467,7 +1509,7 @@ export const subscribeToUserTeams = (
   return onSnapshot(
     q,
     (snap) => {
-      console.log("📦 Teams snapshot received:", snap.docs.length);
+      debugLog("📦 Teams snapshot received:", snap.docs.length);
       const seen = new Set<string>();
       const teams = snap.docs
         .map((teamDoc) => {
@@ -1487,7 +1529,7 @@ export const subscribeToUserTeams = (
           seen.add(t.id);
           return true;
         });
-      console.log("📦 Teams after filtering personal:", teams.length);
+      debugLog("📦 Teams after filtering personal:", teams.length);
       callback(teams);
     },
     (error) => {
@@ -1553,13 +1595,13 @@ export const subscribeToTeamGoals = (
   teamId: string,
   callback: (goals: Goal[]) => void,
 ): Unsubscribe => {
-  console.log("🎯 Setting up goals subscription for team:", teamId);
+  debugLog("🎯 Setting up goals subscription for team:", teamId);
   const q = query(goalsCollection, where("teamId", "==", teamId));
 
   return onSnapshot(
     q,
     (snap) => {
-      console.log("📦 Goals snapshot received:", snap.docs.length);
+      debugLog("📦 Goals snapshot received:", snap.docs.length);
       const goals = snap.docs.map((doc) => {
         const data = doc.data();
         return {
@@ -1598,13 +1640,13 @@ export const subscribeToUserAchievements = (
   userId: string,
   callback: (achievements: Achievement[]) => void,
 ): Unsubscribe => {
-  console.log("🏆 Setting up achievements subscription for user:", userId);
+  debugLog("🏆 Setting up achievements subscription for user:", userId);
   const q = query(achievementsCollection, where("userId", "==", userId));
 
   return onSnapshot(
     q,
     (snap) => {
-      console.log("📦 Achievements snapshot received:", snap.docs.length);
+      debugLog("📦 Achievements snapshot received:", snap.docs.length);
       const achievements = snap.docs.map((doc) => {
         const data = doc.data();
         return {
@@ -1630,13 +1672,13 @@ export const subscribeToTeamAchievements = (
   teamId: string,
   callback: (achievements: Achievement[]) => void,
 ): Unsubscribe => {
-  console.log("🏆 Setting up team achievements subscription:", teamId);
+  debugLog("🏆 Setting up team achievements subscription:", teamId);
   const q = query(achievementsCollection, where("teamId", "==", teamId));
 
   return onSnapshot(
     q,
     (snap) => {
-      console.log("📦 Team achievements snapshot received:", snap.docs.length);
+      debugLog("📦 Team achievements snapshot received:", snap.docs.length);
       const achievements = snap.docs.map((doc) => {
         const data = doc.data();
         return {
@@ -1828,12 +1870,12 @@ export const subscribeToTaskComments = (
   taskId: string,
   callback: (comments: TaskComment[]) => void,
 ): Unsubscribe => {
-  console.log("💬 Setting up comments subscription for task:", taskId);
+  debugLog("💬 Setting up comments subscription for task:", taskId);
   const q = query(collection(db, "comments"), where("taskId", "==", taskId));
   return onSnapshot(
     q,
     (snap) => {
-      console.log("📦 Comments snapshot received:", snap.docs.length);
+      debugLog("📦 Comments snapshot received:", snap.docs.length);
       const comments = snap.docs.map((d) => ({
         ...d.data(),
         id: d.id,
@@ -1887,12 +1929,12 @@ export const subscribeToUserClients = (
   userId: string,
   callback: (clients: Client[]) => void,
 ): Unsubscribe => {
-  console.log("👤 Setting up clients subscription for user:", userId);
+  debugLog("👤 Setting up clients subscription for user:", userId);
   const q = query(collection(db, "clients"), where("ownerId", "==", userId));
   return onSnapshot(
     q,
     (snap) => {
-      console.log("📦 Clients snapshot received:", snap.docs.length);
+      debugLog("📦 Clients snapshot received:", snap.docs.length);
       const clients = snap.docs.map((d) => ({
         ...d.data(),
         id: d.id,
@@ -1916,12 +1958,19 @@ export const subscribeToNotifications = (
   userId: string,
   callback: (notifications: Notification[]) => void,
 ): Unsubscribe => {
-  console.log("🔔 Setting up notifications subscription for user:", userId);
-  const q = query(notificationsCollection, where("userId", "==", userId));
+  debugLog("🔔 Setting up notifications subscription for user:", userId);
+  // Cap the listener: users accumulate notifications forever otherwise.
+  // The (userId, createdAt desc) composite index already exists.
+  const q = query(
+    notificationsCollection,
+    where("userId", "==", userId),
+    orderBy("createdAt", "desc"),
+    firestoreLimit(100),
+  );
   return onSnapshot(
     q,
     (snap) => {
-      console.log("📦 Notifications snapshot received:", snap.docs.length);
+      debugLog("📦 Notifications snapshot received:", snap.docs.length);
       const notifications = snap.docs.map((d) => {
         const data = d.data();
         return {

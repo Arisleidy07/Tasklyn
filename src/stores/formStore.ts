@@ -5,6 +5,7 @@
 
 import { create } from "zustand";
 import { devtools } from "zustand/middleware";
+import { debugLog } from "@/lib/utils";
 import type { Form, FormResponse, FormParticipant } from "@/types";
 import {
   createForm,
@@ -94,13 +95,13 @@ export const useFormStore = create<FormState>()(
 
       // Subscribe to team forms
       subscribeToTeamForms: (teamId: string) => {
-        console.log("📝 Subscribing to forms for team:", teamId);
+        debugLog("📝 Subscribing to forms for team:", teamId);
         set({ loading: true, error: null });
 
         formsUnsubscribe?.(); // Cleanup previous subscription
 
         formsUnsubscribe = subscribeToTeamForms(teamId, (forms) => {
-          console.log("📦 Forms received:", forms.length);
+          debugLog("📦 Forms received:", forms.length);
           set({ forms, loading: false });
         });
       },
@@ -182,7 +183,7 @@ export const useFormStore = create<FormState>()(
 
       // Participant subscriptions
       subscribeToParticipants: (formId) => {
-        console.log("👥 Subscribing to participants for form:", formId);
+        debugLog("👥 Subscribing to participants for form:", formId);
         set((state) => ({
           participantsLoading: { ...state.participantsLoading, [formId]: true },
         }));
@@ -192,7 +193,7 @@ export const useFormStore = create<FormState>()(
         participantsUnsubscribes[formId] = subscribeToFormParticipants(
           formId,
           (participants) => {
-            console.log("📦 Participants received:", participants.length);
+            debugLog("📦 Participants received:", participants.length);
             set((state) => ({
               participants: { ...state.participants, [formId]: participants },
               participantsLoading: {
@@ -239,7 +240,7 @@ export const useFormStore = create<FormState>()(
 
       // Response subscriptions
       subscribeToResponses: (formId) => {
-        console.log("📝 Subscribing to responses for form:", formId);
+        debugLog("📝 Subscribing to responses for form:", formId);
         set((state) => ({
           responsesLoading: { ...state.responsesLoading, [formId]: true },
         }));
@@ -249,7 +250,7 @@ export const useFormStore = create<FormState>()(
         responsesUnsubscribes[formId] = subscribeToFormResponses(
           formId,
           (responses) => {
-            console.log("📦 Responses received:", responses.length);
+            debugLog("📦 Responses received:", responses.length);
             set((state) => ({
               responses: { ...state.responses, [formId]: responses },
               responsesLoading: { ...state.responsesLoading, [formId]: false },

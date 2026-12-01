@@ -313,7 +313,7 @@ function HistoryGroup({ date, entries, currentUserId }: HistoryGroupProps) {
 
 export default function HistoryPage() {
   const { user } = useAuthStore();
-  const { tasks } = useTaskStore();
+  const tasks = useTaskStore((s) => s.tasks);
   const { currentTeam } = useTeamStore();
   const { getUserLists } = useListStore();
   const [searchQuery, setSearchQuery] = useState("");

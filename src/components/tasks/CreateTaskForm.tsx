@@ -58,8 +58,8 @@ export default function CreateTaskForm({
   const videoInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const { user } = useAuthStore();
-  const { createTask } = useTaskStore();
+  const user = useAuthStore((s) => s.user);
+  const createTask = useTaskStore((s) => s.createTask);
 
   const reset = () => {
     setTitle("");

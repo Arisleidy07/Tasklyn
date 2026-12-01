@@ -56,7 +56,7 @@ export default function ProfilePage() {
   const router = useRouter();
   const { user, logout, updateUser } = useAuthStore();
   const { lists } = useListStore();
-  const { tasks } = useTaskStore();
+  const tasks = useTaskStore((s) => s.tasks);
   const { theme, toggleTheme } = useUIStore();
   const [showEditProfile, setShowEditProfile] = useState(false);
   const [editName, setEditName] = useState("");

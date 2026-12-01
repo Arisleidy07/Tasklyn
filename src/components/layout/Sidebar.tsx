@@ -44,21 +44,25 @@ import { cn } from "@/lib/utils";
 
 export default function Sidebar() {
   const pathname = usePathname();
-  const { user, logout } = useAuthStore();
-  const { getUserLists } = useListStore();
-  const { teams } = useTeamStore();
+  const user = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
+  const lists = useListStore((s) => s.lists);
+  const reorderLists = useListStore((s) => s.reorderLists);
+  const teams = useTeamStore((s) => s.teams);
   const searchParams = useSearchParams();
   const view = searchParams.get("view");
   const section = searchParams.get("section");
-  const { sidebarCollapsed: collapsed, toggleSidebar, theme } = useUIStore();
+  const collapsed = useUIStore((s) => s.sidebarCollapsed);
+  const toggleSidebar = useUIStore((s) => s.toggleSidebar);
+  const theme = useUIStore((s) => s.theme);
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const { unreadCount } = useNotificationStore();
-
-  const { reorderLists } = useListStore();
+  const unreadCount = useNotificationStore((s) => s.unreadCount);
 
   if (!user) return null;
 
-  const allLists = getUserLists(user.id);
+  const allLists = lists.filter((l) =>
+    l.members.some((m) => m.userId === user.id),
+  );
   const sortedLists = [...allLists].sort(
     (a, b) => (a.order ?? 0) - (b.order ?? 0),
   );

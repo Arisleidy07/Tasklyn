@@ -22,8 +22,8 @@ interface ListCardProps {
 }
 
 export default function ListCard({ list }: ListCardProps) {
-  const { user } = useAuthStore();
-  const { tasks } = useTaskStore();
+  const user = useAuthStore((s) => s.user);
+  const tasks = useTaskStore((s) => s.tasks);
 
   const listTasks = useMemo(() => {
     return tasks.filter((t) => t.listId === list.id);

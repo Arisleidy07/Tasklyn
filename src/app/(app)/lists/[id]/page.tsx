@@ -6,7 +6,7 @@ import { useAuthStore } from "@/stores/authStore";
 import { useListStore } from "@/stores/listStore";
 import { useTaskStore } from "@/stores/taskStore";
 import { useTeamStore } from "@/stores/teamStore";
-import { useMemberProfiles } from "@/lib/useMemberProfiles";
+import { useUserProfiles } from "@/hooks/useUserProfiles";
 import ListHeader from "@/components/lists/ListHeader";
 import TaskItem from "@/components/tasks/TaskItem";
 import ArchivedTaskItem from "@/components/tasks/ArchivedTaskItem";
@@ -57,17 +57,25 @@ import {
 } from "@/lib/location";
 import { canShareList } from "@/lib/permissions";
 import { usePlanLimits } from "@/hooks/usePlanLimits";
+import type { SubcollectionTeamMember } from "@/lib/firestore";
+
+const EMPTY_TEAM_MEMBERS: SubcollectionTeamMember[] = [];
 
 export default function ListDetailPage() {
   const params = useParams();
   const router = useRouter();
   const listId = params.id as string;
 
-  const { user } = useAuthStore();
-  const { getList, deleteList, getDisplayName } = useListStore();
-  const { getTasksByList, subscribeToList, createTask, reorderTasks } =
-    useTaskStore();
-  const { getTeamMembers, subscribeToMembersForTeam } = useTeamStore();
+  const user = useAuthStore((s) => s.user);
+  const deleteList = useListStore((s) => s.deleteList);
+  const getDisplayName = useListStore((s) => s.getDisplayName);
+  const list = useListStore((s) => s.lists.find((l) => l.id === listId));
+  const subscribeToList = useTaskStore((s) => s.subscribeToList);
+  const createTask = useTaskStore((s) => s.createTask);
+  const reorderTasks = useTaskStore((s) => s.reorderTasks);
+  const subscribeToMembersForTeam = useTeamStore(
+    (s) => s.subscribeToMembersForTeam,
+  );
   const [filter, setFilter] = useState<"all" | "pending" | "completed">("all");
   const [showAddTask, setShowAddTask] = useState(false);
   const [showSharePanel, setShowSharePanel] = useState(false);
@@ -104,13 +112,18 @@ export default function ListDetailPage() {
   const [bgError, setBgError] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  const list = getList(listId);
+  const allTasks = useTaskStore((s) => s.tasks);
 
   // Reset background error when the image reference changes
   useEffect(() => {
     setBgError(false);
   }, [list?.backgroundImage]);
-  const tasks = getTasksByList(listId);
+  // Stable per-list task array: getTasksByList() would return a new array on
+  // every render and invalidate every useMemo below.
+  const tasks = useMemo(
+    () => allTasks.filter((t) => t.listId === listId),
+    [allTasks, listId],
+  );
 
   // Subscribe to real-time tasks for this list
   useEffect(() => {
@@ -123,7 +136,9 @@ export default function ListDetailPage() {
   useEffect(() => {
     if (listTeamId) subscribeToMembersForTeam(listTeamId);
   }, [listTeamId, subscribeToMembersForTeam]);
-  const teamMembers = listTeamId ? getTeamMembers(listTeamId) : [];
+  const teamMembers = useTeamStore((s) =>
+    listTeamId ? (s.teamMembers[listTeamId] ?? EMPTY_TEAM_MEMBERS) : EMPTY_TEAM_MEMBERS,
+  );
 
   // Collect ALL user IDs referenced in this list context:
   // current members + anyone who created/completed a task or appears in history.
@@ -159,8 +174,10 @@ export default function ListDetailPage() {
     return [...base, ...extra];
   }, [list?.members, listTeamId, teamMembers]);
 
-  // Subscribe to real-time Firestore profiles for all referenced users
-  const memberProfiles = useMemberProfiles(allProfileIds);
+  // Subscribe to real-time Firestore profiles for all referenced users.
+  // useUserProfiles fetches each doc once (module-level cache) instead of
+  // opening one onSnapshot listener per user.
+  const memberProfiles = useUserProfiles(allProfileIds).profiles;
 
   // Active tasks only (exclude archived)
   const activeTasks = useMemo(() => {
@@ -201,16 +218,6 @@ export default function ListDetailPage() {
     }
   }, [activeTasks, filter, pendingTasks, completedTasks]);
 
-  // Log for debugging duplicate keys
-  useEffect(() => {
-    const taskIds = filteredTasks.map((t) => t.id);
-    const uniqueIds = new Set(taskIds);
-    if (taskIds.length !== uniqueIds.size) {
-      console.error("Duplicate task IDs found in filteredTasks:", taskIds);
-      console.error("Unique IDs:", Array.from(uniqueIds));
-    }
-  }, [filteredTasks]);
-
   // Build memberNames using real Firestore profiles (with custom name fallback)
   // Includes ALL profile IDs, not just current list members, to show names
   // for users who completed tasks but were removed from the list
@@ -219,7 +226,7 @@ export default function ListDetailPage() {
     const names: Record<string, string> = {};
 
     // Include all loaded profiles (from tasks history, completions, etc.)
-    Object.entries(memberProfiles).forEach(([userId, profile]) => {
+    memberProfiles.forEach((profile, userId) => {
       const realName =
         profile?.name ||
         (userId === user?.id ? user?.name : undefined) ||
@@ -230,7 +237,7 @@ export default function ListDetailPage() {
     // Ensure current list members are included (even if profiles still loading)
     list.members.forEach((m) => {
       if (!names[m.userId]) {
-        const profile = memberProfiles[m.userId];
+        const profile = memberProfiles.get(m.userId);
         const realName =
           profile?.name ||
           (m.userId === user?.id ? user?.name : undefined) ||
@@ -1595,7 +1602,6 @@ export default function ListDetailPage() {
         {/* Edit list + members management */}
         <EditListModal
           list={list}
-          memberProfiles={memberProfiles}
           isOpen={showEditModal}
           onClose={() => setShowEditModal(false)}
         />

@@ -38,8 +38,9 @@ export default function ArchivedTaskItem({
   memberNames,
 }: ArchivedTaskItemProps) {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const { user } = useAuthStore();
-  const { deleteTask, unarchiveTask } = useTaskStore();
+  const user = useAuthStore((s) => s.user);
+  const deleteTask = useTaskStore((s) => s.deleteTask);
+  const unarchiveTask = useTaskStore((s) => s.unarchiveTask);
 
   const canEdit = canEditTask(role);
   const canDelete = canDeleteTask(role);

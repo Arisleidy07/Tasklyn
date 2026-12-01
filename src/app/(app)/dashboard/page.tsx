@@ -53,7 +53,7 @@ export default function DashboardPage() {
     lists,
     isLoading: listsLoading,
   } = useListStore();
-  const { tasks } = useTaskStore();
+  const tasks = useTaskStore((s) => s.tasks);
   const { theme } = useUIStore();
   const {
     activities,

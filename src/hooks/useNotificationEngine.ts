@@ -24,9 +24,10 @@ import { arrayUnion, doc, updateDoc } from "firebase/firestore";
  * - Checks for upcoming due dates
  */
 export function useNotificationEngine() {
-  const { user } = useAuthStore();
-  const { subscribe, unsubscribe } = useNotificationStore();
-  const { tasks } = useTaskStore();
+  const user = useAuthStore((s) => s.user);
+  const subscribe = useNotificationStore((s) => s.subscribe);
+  const unsubscribe = useNotificationStore((s) => s.unsubscribe);
+  const tasks = useTaskStore((s) => s.tasks);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const dueSoonNotifiedRef = useRef<Set<string>>(new Set());
   const dueNowNotifiedRef = useRef<Set<string>>(new Set());

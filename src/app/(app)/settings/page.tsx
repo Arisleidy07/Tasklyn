@@ -142,7 +142,7 @@ export default function SettingsPage() {
   const router = useRouter();
   const { user, logout } = useAuthStore();
   const { lists } = useListStore();
-  const { tasks } = useTaskStore();
+  const tasks = useTaskStore((s) => s.tasks);
   const { theme, setTheme, sidebarCollapsed, setSidebarCollapsed } = useUIStore();
   const [active, setActive] = useState<SectionId>("cuenta");
   const [permission, setPermission] = useState<PermissionState>(() => readPermission());

@@ -5,6 +5,7 @@
 
 import { create } from "zustand";
 import { devtools } from "zustand/middleware";
+import { debugLog } from "@/lib/utils";
 import type { Team, TeamRole, Goal, Achievement } from "@/types";
 import {
   type SubcollectionTeamMember,
@@ -123,13 +124,13 @@ export const useTeamStore = create<TeamState>()(
 
       // Teams subscription
       subscribeToTeams: (userId: string) => {
-        console.log("👥 Subscribing to teams for user:", userId);
+        debugLog("👥 Subscribing to teams for user:", userId);
         set({ loading: true, error: null });
 
         teamsUnsubscribe?.(); // Cleanup previous subscription
 
         teamsUnsubscribe = subscribeToUserTeams(userId, (rawTeams) => {
-          console.log("📦 Teams received:", rawTeams.length);
+          debugLog("📦 Teams received:", rawTeams.length);
           // Filter out any legacy auto-created personal/default teams
           const noPersonal = rawTeams.filter(
             (t) => !(t as Team & { isPersonal?: boolean }).isPersonal,
@@ -188,7 +189,7 @@ export const useTeamStore = create<TeamState>()(
       migrateMembers: async (teamId: string) => {
         try {
           await migrateTeamMembersToSubcollection(teamId);
-          console.log("✅ Migration complete for team:", teamId);
+          debugLog("✅ Migration complete for team:", teamId);
         } catch (error) {
           console.error("Migration failed:", error);
           throw error;
@@ -209,7 +210,7 @@ export const useTeamStore = create<TeamState>()(
       createTeam: async (teamData, ownerId: string) => {
         try {
           const teamId = await createTeam({ ...teamData, ownerId });
-          console.log("✅ Team created:", teamId);
+          debugLog("✅ Team created:", teamId);
 
           // Refresh teams list to include the new team
           await get().refreshTeams(ownerId);
@@ -225,7 +226,7 @@ export const useTeamStore = create<TeamState>()(
       updateTeam: async (teamId: string, updates: Partial<Team>) => {
         try {
           await updateTeam(teamId, updates);
-          console.log("✅ Team updated:", teamId);
+          debugLog("✅ Team updated:", teamId);
         } catch (error) {
           console.error("Failed to update team:", error);
           set({ error: (error as Error).message });
@@ -243,7 +244,7 @@ export const useTeamStore = create<TeamState>()(
             currentTeam:
               get().currentTeam?.id === teamId ? null : get().currentTeam,
           });
-          console.log("✅ Team deleted:", teamId);
+          debugLog("✅ Team deleted:", teamId);
         } catch (error) {
           console.error("Failed to delete team:", error);
           set({ error: (error as Error).message });
@@ -263,7 +264,7 @@ export const useTeamStore = create<TeamState>()(
       ) => {
         try {
           await addTeamMember(teamId, userId, role, invitedBy);
-          console.log("✅ Team member added:", userId);
+          debugLog("✅ Team member added:", userId);
         } catch (error) {
           console.error("Failed to add team member:", error);
           set({ error: (error as Error).message });
@@ -274,7 +275,7 @@ export const useTeamStore = create<TeamState>()(
       removeTeamMember: async (teamId: string, userId: string) => {
         try {
           await removeTeamMember(teamId, userId);
-          console.log("✅ Team member removed:", userId);
+          debugLog("✅ Team member removed:", userId);
         } catch (error) {
           console.error("Failed to remove team member:", error);
           set({ error: (error as Error).message });
@@ -289,7 +290,7 @@ export const useTeamStore = create<TeamState>()(
       ) => {
         try {
           await updateTeamMemberRole(teamId, userId, role);
-          console.log("✅ Team member role updated:", userId, role);
+          debugLog("✅ Team member role updated:", userId, role);
         } catch (error) {
           console.error("Failed to update team member role:", error);
           set({ error: (error as Error).message });
@@ -299,13 +300,13 @@ export const useTeamStore = create<TeamState>()(
 
       // Goals subscription
       subscribeToGoals: (teamId: string) => {
-        console.log("🎯 Subscribing to goals for team:", teamId);
+        debugLog("🎯 Subscribing to goals for team:", teamId);
         set({ goalsLoading: true });
 
         goalsUnsubscribe?.(); // Cleanup previous subscription
 
         goalsUnsubscribe = subscribeToTeamGoals(teamId, (goals) => {
-          console.log("📦 Goals received:", goals.length);
+          debugLog("📦 Goals received:", goals.length);
           set({ goals, goalsLoading: false });
         });
       },
@@ -319,7 +320,7 @@ export const useTeamStore = create<TeamState>()(
       createGoal: async (goalData) => {
         try {
           const goalId = await createGoal(goalData);
-          console.log("✅ Goal created:", goalId);
+          debugLog("✅ Goal created:", goalId);
           return goalId;
         } catch (error) {
           console.error("Failed to create goal:", error);
@@ -331,7 +332,7 @@ export const useTeamStore = create<TeamState>()(
       updateGoal: async (goalId: string, updates: Partial<Goal>) => {
         try {
           await updateGoal(goalId, updates);
-          console.log("✅ Goal updated:", goalId);
+          debugLog("✅ Goal updated:", goalId);
         } catch (error) {
           console.error("Failed to update goal:", error);
           set({ error: (error as Error).message });
@@ -341,7 +342,7 @@ export const useTeamStore = create<TeamState>()(
 
       // Achievements subscription
       subscribeToAchievements: (userId: string) => {
-        console.log("🏆 Subscribing to achievements for user:", userId);
+        debugLog("🏆 Subscribing to achievements for user:", userId);
         set({ achievementsLoading: true });
 
         achievementsUnsubscribe?.(); // Cleanup previous subscription
@@ -349,14 +350,14 @@ export const useTeamStore = create<TeamState>()(
         achievementsUnsubscribe = subscribeToUserAchievements(
           userId,
           (achievements) => {
-            console.log("📦 Achievements received:", achievements.length);
+            debugLog("📦 Achievements received:", achievements.length);
             set({ achievements, achievementsLoading: false });
           },
         );
       },
 
       subscribeToTeamAchievements: (teamId: string) => {
-        console.log("🏆 Subscribing to team achievements:", teamId);
+        debugLog("🏆 Subscribing to team achievements:", teamId);
         set({ achievementsLoading: true });
 
         achievementsUnsubscribe?.(); // Cleanup previous subscription
@@ -364,7 +365,7 @@ export const useTeamStore = create<TeamState>()(
         achievementsUnsubscribe = subscribeToTeamAchievements(
           teamId,
           (achievements) => {
-            console.log("📦 Team achievements received:", achievements.length);
+            debugLog("📦 Team achievements received:", achievements.length);
             set({ achievements, achievementsLoading: false });
           },
         );
@@ -379,7 +380,7 @@ export const useTeamStore = create<TeamState>()(
       createAchievement: async (achievementData) => {
         try {
           const achievementId = await createAchievement(achievementData);
-          console.log("✅ Achievement created:", achievementId);
+          debugLog("✅ Achievement created:", achievementId);
           return achievementId;
         } catch (error) {
           console.error("Failed to create achievement:", error);

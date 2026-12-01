@@ -128,7 +128,7 @@ export default function TeamDetailPage() {
     updateTeamMemberRole,
     updateTeam,
   } = useTeamStore();
-  const { tasks } = useTaskStore();
+  const tasks = useTaskStore((s) => s.tasks);
   const { lists, reorderLists } = useListStore();
   const { subscribeToTeamForms, unsubscribeFromTeamForms } = useFormStore();
 

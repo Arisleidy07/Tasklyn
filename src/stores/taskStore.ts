@@ -16,6 +16,7 @@ import {
   getExistingTaskIds,
   refreshTaskAttachmentSummary,
   deleteTasksBatch,
+  updateTasksOrder,
 } from "@/lib/firestore";
 import {
   uploadTaskAttachment,
@@ -428,7 +429,9 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       `Tarea "${title}" creada`,
     );
     const { id: _entryId, ...entryData } = createdEntry;
-    await addTaskHistoryEntry(id, entryData);
+    // Audit trail is non-blocking: the task already exists and the UI can
+    // proceed; a failed history write must not delay task creation.
+    void addTaskHistoryEntry(id, entryData).catch(() => {});
 
     // Log activity
     const currentUser = useAuthStore.getState().user;
@@ -728,7 +731,8 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       throw error;
     }
 
-    await Promise.allSettled(
+    // History entries are audit-only — don't block the caller on them.
+    void Promise.allSettled(
       entries.map((entry) => {
         const { id: _entryId, ...entryData } = entry;
         return addTaskHistoryEntry(id, entryData);
@@ -832,7 +836,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       "Tarea archivada",
     );
     const { id: _archivedEntryId, ...archivedEntryData } = archivedEntry;
-    await addTaskHistoryEntry(id, archivedEntryData);
+    void addTaskHistoryEntry(id, archivedEntryData).catch(() => {});
   },
 
   unarchiveTask: async (id, performedBy) => {
@@ -850,7 +854,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       "Tarea restaurada del archivo",
     );
     const { id: _restoredEntryId, ...restoredEntryData } = restoredEntry;
-    await addTaskHistoryEntry(id, restoredEntryData);
+    void addTaskHistoryEntry(id, restoredEntryData).catch(() => {});
   },
 
   completeTask: async (
@@ -893,13 +897,21 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       ),
     }));
 
-    await updateTaskInDb(id, {
-      status: "completed",
-      completedBy,
-      completedAt,
-      completedCount: newCount,
-      performedBy: performedByUser?.id || null,
-    });
+    try {
+      await updateTaskInDb(id, {
+        status: "completed",
+        completedBy,
+        completedAt,
+        completedCount: newCount,
+        performedBy: performedByUser?.id || null,
+      });
+    } catch (error) {
+      // Revert the optimistic completion so the UI never shows a false state
+      set((state) => ({
+        tasks: state.tasks.map((t) => (t.id === id ? task : t)),
+      }));
+      throw error;
+    }
 
     const completedEntry = createHistoryEntry(
       "completed",
@@ -911,7 +923,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       },
     );
     const { id: _completedEntryId, ...completedEntryData } = completedEntry;
-    await addTaskHistoryEntry(id, completedEntryData);
+    void addTaskHistoryEntry(id, completedEntryData).catch(() => {});
 
     // Log activity (only team activity subcollection, not legacy)
     const currentUser = useAuthStore.getState().user;
@@ -962,22 +974,20 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       });
     }
 
-    // Auto-generate next recurring task
+    // Auto-generate next recurring task — fire-and-forget: the tasks
+    // listener delivers the new document; awaiting it would delay the UI.
     if (task.recurrence) {
-      const nextTask = await get().generateNextRecurringTask({
-        ...task,
-        status: "completed",
-        completedBy,
-        completedAt,
-        completedCount: newCount,
-      });
-      if (nextTask) {
-        set((state) => {
-          const taskMap = new Map(state.tasks.map((t) => [t.id, t]));
-          taskMap.set(nextTask.id, nextTask);
-          return { tasks: Array.from(taskMap.values()) };
+      void get()
+        .generateNextRecurringTask({
+          ...task,
+          status: "completed",
+          completedBy,
+          completedAt,
+          completedCount: newCount,
+        })
+        .catch((error) => {
+          console.error("[completeTask] Recurring task generation failed:", error);
         });
-      }
     }
   },
 
@@ -1017,7 +1027,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     );
     const { id: _autoCreatedEntryId, ...autoCreatedEntryData } =
       autoCreatedEntry;
-    await addTaskHistoryEntry(id, autoCreatedEntryData);
+    void addTaskHistoryEntry(id, autoCreatedEntryData).catch(() => {});
 
     return {
       id,
@@ -1044,11 +1054,18 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       ),
     }));
 
-    await updateTaskInDb(id, {
-      status: "pending",
-      completedBy: null,
-      completedAt: null,
-    });
+    try {
+      await updateTaskInDb(id, {
+        status: "pending",
+        completedBy: null,
+        completedAt: null,
+      });
+    } catch (error) {
+      set((state) => ({
+        tasks: state.tasks.map((t) => (t.id === id ? task : t)),
+      }));
+      throw error;
+    }
 
     const reopenedEntry = createHistoryEntry(
       "reopened",
@@ -1056,7 +1073,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
       "Tarea reabierta",
     );
     const { id: _reopenedEntryId, ...reopenedEntryData } = reopenedEntry;
-    await addTaskHistoryEntry(id, reopenedEntryData);
+    void addTaskHistoryEntry(id, reopenedEntryData).catch(() => {});
   },
 
   deleteTask: async (id: string) => {
@@ -1071,7 +1088,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
         "Tarea eliminada",
       );
       const { id: _deletedEntryId, ...deletedEntryData } = deletedEntry;
-      await addTaskHistoryEntry(id, deletedEntryData);
+      void addTaskHistoryEntry(id, deletedEntryData).catch(() => {});
     }
 
     // Log activity before soft-deleting
@@ -1191,20 +1208,22 @@ export const useTaskStore = create<TaskState>((set, get) => ({
 
   reorderTasks: async (taskIds) => {
     // 1. Optimistic update + register pending order to prevent snapshot snap-back
+    const orderById = new Map(taskIds.map((id, i) => [id, i]));
     set((state) => {
       const newPending = new Map(state.pendingOrder);
       taskIds.forEach((id, i) => newPending.set(id, i));
       const updated = state.tasks.map((t) => {
-        const idx = taskIds.indexOf(t.id);
-        return idx !== -1 ? { ...t, order: idx } : t;
+        const idx = orderById.get(t.id);
+        return idx !== undefined ? { ...t, order: idx } : t;
       });
       return { tasks: updated, pendingOrder: newPending };
     });
 
-    // 2. Persist all at once in parallel
+    // 2. Persist all at once — a single batched commit instead of one
+    //    updateDoc per task (which fired N listener snapshots).
     try {
-      await Promise.all(
-        taskIds.map((id, i) => updateTaskInDb(id, { order: i })),
+      await updateTasksOrder(
+        taskIds.map((id, i) => ({ id, order: i })),
       );
     } finally {
       // 3. Clear pending overrides once Firestore has confirmed

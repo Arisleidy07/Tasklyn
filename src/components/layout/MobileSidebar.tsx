@@ -34,18 +34,22 @@ import CreateListModal from "@/components/lists/CreateListModal";
 import { cn } from "@/lib/utils";
 
 export default function MobileSidebar() {
-  const { sidebarOpen, closeSidebar } = useUIStore();
+  const sidebarOpen = useUIStore((s) => s.sidebarOpen);
+  const closeSidebar = useUIStore((s) => s.closeSidebar);
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const view = searchParams.get("view");
-  const { user, logout } = useAuthStore();
-  const { getUserLists } = useListStore();
-  const { unreadCount } = useNotificationStore();
+  const user = useAuthStore((s) => s.user);
+  const logout = useAuthStore((s) => s.logout);
+  const lists = useListStore((s) => s.lists);
+  const unreadCount = useNotificationStore((s) => s.unreadCount);
   const [showCreateModal, setShowCreateModal] = React.useState(false);
 
   if (!user) return null;
 
-  const allLists = getUserLists(user.id);
+  const allLists = lists.filter((l) =>
+    l.members.some((m) => m.userId === user.id),
+  );
 
   const isActive = (href: string) => {
     if (href === "/dashboard") {

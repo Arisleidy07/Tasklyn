@@ -17,7 +17,8 @@ interface AppLayoutProps {
 
 export default function AppLayout({ children }: AppLayoutProps) {
   useNotificationEngine();
-  const { sidebarCollapsed, theme } = useUIStore();
+  const sidebarCollapsed = useUIStore((s) => s.sidebarCollapsed);
+  const theme = useUIStore((s) => s.theme);
   const [mounted] = useState(() => typeof window !== "undefined");
 
   useEffect(() => {

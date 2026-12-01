@@ -27,8 +27,8 @@ import type { Task } from "@/types";
 import { useRouter } from "next/navigation";
 
 export default function CalendarPage() {
-  const { user } = useAuthStore();
-  const { tasks } = useTaskStore();
+  const user = useAuthStore((s) => s.user);
+  const tasks = useTaskStore((s) => s.tasks);
   const { currentTeam } = useTeamStore();
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [view, setView] = useState<"month" | "week" | "day">("month");

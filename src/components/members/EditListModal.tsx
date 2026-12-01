@@ -11,7 +11,7 @@ import React, {
   useCallback,
   useRef,
 } from "react";
-import { TaskList, MemberRole, User, BgCategoryConfig } from "@/types";
+import { TaskList, MemberRole, BgCategoryConfig } from "@/types";
 import Modal from "@/components/ui/Modal";
 import ListAppearancePicker from "@/components/lists/ListAppearancePicker";
 import { useListStore } from "@/stores/listStore";
@@ -72,7 +72,6 @@ import ImageUploadModal from "./ImageUploadModal";
 
 interface EditListModalProps {
   list: TaskList;
-  memberProfiles: Record<string, User>;
   isOpen: boolean;
   onClose: () => void;
 }
@@ -453,7 +452,6 @@ function SortableCategoryItem({
 
 export default function EditListModal({
   list,
-  memberProfiles,
   isOpen,
   onClose,
 }: EditListModalProps) {

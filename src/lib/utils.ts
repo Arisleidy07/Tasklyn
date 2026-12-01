@@ -52,6 +52,13 @@ export function cn(
   return classes.filter(Boolean).join(" ");
 }
 
+/** Debug logging helper — no-ops in production builds. */
+export function debugLog(...args: unknown[]): void {
+  if (process.env.NODE_ENV !== "production") {
+    console.log(...args);
+  }
+}
+
 export function getInitials(name: string): string {
   return name
     .split(" ")

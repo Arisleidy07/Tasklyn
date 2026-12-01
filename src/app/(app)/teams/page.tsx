@@ -409,7 +409,7 @@ export default function TeamsPage() {
   const { user } = useAuthStore();
   const { teams, createTeam, deleteTeam } = useTeamStore();
   const { lists } = useListStore();
-  const { tasks } = useTaskStore();
+  const tasks = useTaskStore((s) => s.tasks);
   const [searchQuery, setSearchQuery] = useState("");
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);

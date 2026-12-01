@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import Button from "@/components/ui/Button";
+import RowMenu from "@/components/ui/RowMenu";
 
 interface ReportDetailProps {
   reportId: string;
@@ -65,13 +66,8 @@ export default function ReportDetail({
   onDeleted,
 }: ReportDetailProps) {
   const { user } = useAuthStore();
-  const {
-    getReport,
-    currentReport,
-    setCurrentReport,
-    deleteReport,
-    isLoading: storeLoading,
-  } = useReportStore();
+  const { getReport, currentReport, setCurrentReport, deleteReport } =
+    useReportStore();
   const {
     getUserRoleInTeam,
     isTeamOwner,
@@ -279,25 +275,19 @@ export default function ReportDetail({
           <ArrowLeft size={16} />
           Volver
         </button>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-shrink-0">
           {canDelete && (
-            <button
-              type="button"
-              onClick={() => setShowDeleteConfirm(true)}
-              disabled={deleting || storeLoading}
-              className="flex items-center gap-1.5 h-9 px-3 rounded-lg text-sm font-medium transition-colors hover:bg-[var(--bg-error)] disabled:opacity-50"
-              style={{
-                color: "var(--text-error)",
-                border: "1px solid var(--border-color)",
-              }}
-            >
-              {deleting ? (
-                <Loader2 size={15} className="animate-spin" />
-              ) : (
-                <Trash2 size={15} />
-              )}
-              <span className="hidden sm:inline">Eliminar reporte</span>
-            </button>
+            <RowMenu
+              label="Acciones del reporte"
+              items={[
+                {
+                  label: "Eliminar reporte",
+                  icon: <Trash2 size={15} />,
+                  danger: true,
+                  onSelect: () => setShowDeleteConfirm(true),
+                },
+              ]}
+            />
           )}
           <span
             className="px-3 py-1.5 rounded-lg text-sm font-medium"

@@ -12,7 +12,7 @@ export default function MobileNav() {
   const searchParams = useSearchParams();
   const view = searchParams.get("view");
   const section = searchParams.get("section");
-  const { unreadCount } = useNotificationStore();
+  const unreadCount = useNotificationStore((s) => s.unreadCount);
 
   const items = [
     { name: "Panel", href: "/dashboard", icon: LayoutDashboard },

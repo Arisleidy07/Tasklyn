@@ -11,6 +11,7 @@ import React, {
   useCallback,
 } from "react";
 import { createPortal } from "react-dom";
+import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
 import {
@@ -70,8 +71,10 @@ import {
   Loader2,
   Link as LinkIcon,
   MoreHorizontal,
+  ClipboardList,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useReportStore } from "@/stores/reportStore";
 
 interface TaskDetailPanelProps {
   task: Task | null;
@@ -84,6 +87,31 @@ interface TaskDetailPanelProps {
 
 function formatPhoneForWhatsApp(phone: string): string {
   return phone.replace(/\D/g, "");
+}
+
+const REPORT_RESULT_LABELS: Record<string, string> = {
+  TERMINADO: "Terminado",
+  PENDIENTE: "Pendiente",
+  NO_SE_PUDO_REALIZAR: "No se pudo realizar",
+  OTROS: "Otros",
+};
+
+const REPORT_RESULT_COLORS: Record<string, string> = {
+  TERMINADO: "#16a34a",
+  PENDIENTE: "#d97706",
+  NO_SE_PUDO_REALIZAR: "#dc2626",
+  OTROS: "#6b7280",
+};
+
+function formatReportServiceDate(d?: string): string {
+  if (!d) return "—";
+  const [y, m, day] = d.split("-").map(Number);
+  if (!y || !m || !day) return d;
+  return new Date(y, m - 1, day).toLocaleDateString("es-DO", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 }
 
 function copyToClipboard(text: string, showToast: (msg: string) => void) {
@@ -410,8 +438,10 @@ export default function TaskDetailPanel({
   memberNames,
   listMembers,
 }: TaskDetailPanelProps) {
-  const { user } = useAuthStore();
-  const { updateTask, deleteTask, archiveTask } = useTaskStore();
+  const user = useAuthStore((s) => s.user);
+  const updateTask = useTaskStore((s) => s.updateTask);
+  const deleteTask = useTaskStore((s) => s.deleteTask);
+  const archiveTask = useTaskStore((s) => s.archiveTask);
 
   const [localTitle, setLocalTitle] = useState("");
   const [localDescription, setLocalDescription] = useState("");
@@ -446,6 +476,21 @@ export default function TaskDetailPanel({
       setPendingFiles([]);
     };
   }, [taskIdForFiles]);
+
+  // ── Linked technician reports (bidirectional task ↔ report) ──
+  // Every TaskItem mounts a panel, so only subscribe while it is open —
+  // otherwise each card would create its own Firestore listener.
+  const router = useRouter();
+  const taskReportsMap = useReportStore((s) => s.taskReports);
+  const loadReportsByTask = useReportStore((s) => s.loadReportsByTask);
+  const unloadReportsByTask = useReportStore((s) => s.unloadReportsByTask);
+  const taskReports =
+    isOpen && task?.id ? taskReportsMap.get(task.id) ?? [] : [];
+  useEffect(() => {
+    if (!isOpen || !task?.id) return;
+    loadReportsByTask(task.id);
+    return () => unloadReportsByTask(task.id);
+  }, [isOpen, task?.id, loadReportsByTask, unloadReportsByTask]);
 
   const pendingSaveRef = useRef<{
     field: string;
@@ -1769,6 +1814,67 @@ export default function TaskDetailPanel({
     </div>
   );
 
+  const reportsBlock = (
+    <Block
+      icon={<ClipboardList size={15} />}
+      label="Reportes vinculados"
+      count={taskReports.length}
+    >
+      {taskReports.length === 0 ? (
+        <p
+          className="text-[13px] px-1"
+          style={{ color: "var(--text-tertiary)" }}
+        >
+          Ningún reporte técnico está vinculado a esta tarea.
+        </p>
+      ) : (
+        <ul className="space-y-2">
+          {taskReports.map((r) => {
+            const color = REPORT_RESULT_COLORS[r.result] ?? "#6b7280";
+            return (
+              <li
+                key={r.id}
+                className="tl-card flex items-center gap-3 p-3"
+                style={{ boxShadow: "none" }}
+              >
+                <span
+                  className="tl-badge flex-shrink-0"
+                  style={{ backgroundColor: `${color}1a`, color }}
+                >
+                  {REPORT_RESULT_LABELS[r.result] ?? r.result}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p
+                    className="text-[13px] font-medium truncate"
+                    style={{ color: "var(--text-primary)" }}
+                  >
+                    {r.clientNameOrCode}
+                  </p>
+                  <p
+                    className="text-[11px] truncate"
+                    style={{ color: "var(--text-tertiary)" }}
+                  >
+                    {r.createdByName} · {formatReportServiceDate(r.serviceDate)}
+                    {r.submissionStatus === "uploading"
+                      ? " · Envío incompleto"
+                      : ""}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => router.push(`/reports/${r.id}`)}
+                  className="tl-btn tl-btn-secondary flex-shrink-0 !h-8 !px-3 !text-[12px]"
+                >
+                  Ver reporte
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Block>
+  );
+
   const activityBlock = (
     <section className="min-w-0">
       <div className="tl-tabs mb-4" role="tablist" aria-label="Actividad de la tarea">
@@ -1916,6 +2022,7 @@ export default function TaskDetailPanel({
 
             {descriptionBlock}
             {attachmentsBlock}
+            {reportsBlock}
             {activityBlock}
           </div>
 

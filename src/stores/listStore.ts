@@ -17,6 +17,7 @@ import { canCreateMoreLists } from "@/lib/permissions";
 import { PLAN_FEATURES } from "@/types";
 import type { TaskList, ListMember, MemberRole, ListType, Plan } from "@/types";
 import { Unsubscribe } from "firebase/firestore";
+import { debugLog } from "@/lib/utils";
 import { useAuthStore } from "./authStore";
 
 interface ListState {
@@ -215,11 +216,11 @@ export const useListStore = create<ListState>((set, get) => ({
   },
 
   refreshLists: async (userId) => {
-    console.log("[listStore] Refreshing lists for user:", userId);
+    debugLog("[listStore] Refreshing lists for user:", userId);
     set({ isLoading: true });
     try {
       const lists = await getUserListsFromDb(userId);
-      console.log("[listStore] Refreshed lists:", lists.length);
+      debugLog("[listStore] Refreshed lists:", lists.length);
       set({ lists, isLoading: false });
     } catch (error) {
       console.error("[listStore] Error refreshing lists:", error);

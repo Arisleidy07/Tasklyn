@@ -201,9 +201,9 @@ function RankingCard({
 }
 
 export default function RankingPage() {
-  const { user } = useAuthStore();
+  const user = useAuthStore((s) => s.user);
   const { teams, currentTeam } = useTeamStore();
-  const { tasks } = useTaskStore();
+  const tasks = useTaskStore((s) => s.tasks);
   const { lists } = useListStore();
   // Profiles are cached across recalculations: without this every task
   // update re-read every member document from Firestore.
