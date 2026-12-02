@@ -12,6 +12,8 @@ import {
   initializeFirestore,
   getFirestore,
   connectFirestoreEmulator,
+  persistentLocalCache,
+  persistentMultipleTabManager,
 } from "firebase/firestore";
 import { getStorage, connectStorageEmulator } from "firebase/storage";
 import { getMessaging } from "firebase/messaging";
@@ -53,6 +55,11 @@ export const db = (() => {
   try {
     return initializeFirestore(app, {
       experimentalForceLongPolling: true,
+      // IndexedDB-backed cache: lists/tasks render instantly from the last
+      // snapshot and sync in the background — native-app feel, offline-safe.
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
     });
   } catch {
     return getFirestore(app);

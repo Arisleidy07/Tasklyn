@@ -63,11 +63,16 @@ export function SortableTaskItem({ task, children }: SortableTaskItemProps) {
     zIndex: isDragging ? 999 : undefined,
   };
 
-  const dragHandleProps: DragHandleProps = {
-    setNodeRef: (node: HTMLElement | null) => setNodeRef(node),
-    attributes: attributes as unknown as Record<string, unknown>,
-    listeners: listeners as unknown as Record<string, unknown> | undefined,
-  };
+  // Memoized so memoized children (TaskItem) don't re-render on every parent
+  // render — setNodeRef/attributes/listeners from useSortable are stable.
+  const dragHandleProps: DragHandleProps = React.useMemo(
+    () => ({
+      setNodeRef: (node: HTMLElement | null) => setNodeRef(node),
+      attributes: attributes as unknown as Record<string, unknown>,
+      listeners: listeners as unknown as Record<string, unknown> | undefined,
+    }),
+    [setNodeRef, attributes, listeners],
+  );
 
   // Track long-press so the inevitable click after a drag does not open detail.
   const justDraggedRef = React.useRef(false);

@@ -91,6 +91,10 @@ export default function ListDetailPage() {
   const [showMembersPanel, setShowMembersPanel] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [showCompleted, setShowCompleted] = useState(true);
+  // Render completed/archived tasks in chunks — lists with long history
+  // would otherwise mount hundreds of cards on first paint.
+  const [completedLimit, setCompletedLimit] = useState(50);
+  const [archivedLimit, setArchivedLimit] = useState(50);
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskDescription, setNewTaskDescription] = useState("");
   const [newTaskLocation, setNewTaskLocation] = useState("");
@@ -129,6 +133,12 @@ export default function ListDetailPage() {
   useEffect(() => {
     if (listId) subscribeToList(listId);
   }, [listId, subscribeToList]);
+
+  // Reset chunked rendering when switching lists
+  useEffect(() => {
+    setCompletedLimit(50);
+    setArchivedLimit(50);
+  }, [listId]);
 
   // For team lists, members live in the team — subscribe so assign options
   // and name resolution include every authorized team member.
@@ -206,17 +216,27 @@ export default function ListDetailPage() {
     [activeTasks],
   );
 
+  // Chunked views: only mount the first N completed/archived cards.
+  const visibleCompletedTasks = useMemo(
+    () => completedTasks.slice(0, completedLimit),
+    [completedTasks, completedLimit],
+  );
+  const visibleArchivedTasks = useMemo(
+    () => archivedTasks.slice(0, archivedLimit),
+    [archivedTasks, archivedLimit],
+  );
+
   // All useMemo hooks must be before any conditional returns
   const filteredTasks = useMemo(() => {
     switch (filter) {
       case "pending":
         return pendingTasks;
       case "completed":
-        return completedTasks;
+        return visibleCompletedTasks;
       default:
         return activeTasks;
     }
-  }, [activeTasks, filter, pendingTasks, completedTasks]);
+  }, [activeTasks, filter, pendingTasks, visibleCompletedTasks]);
 
   // Build memberNames using real Firestore profiles (with custom name fallback)
   // Includes ALL profile IDs, not just current list members, to show names
@@ -941,7 +961,7 @@ export default function ListDetailPage() {
                           >
                             <div className="space-y-0 pt-0.5">
                               <SortableTaskContainer
-                                tasks={completedTasks}
+                                tasks={visibleCompletedTasks}
                                 onReorder={(newOrder) =>
                                   reorderTasks(newOrder.map((t) => t.id))
                                 }
@@ -971,6 +991,22 @@ export default function ListDetailPage() {
                           </motion.div>
                         )}
                       </AnimatePresence>
+                      {completedTasks.length > visibleCompletedTasks.length && (
+                        <button
+                          type="button"
+                          onClick={() => setCompletedLimit((c) => c + 50)}
+                          className="mt-3 w-full h-10 rounded-xl text-sm font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                          style={{ color: "var(--text-link)" }}
+                        >
+                          Mostrar{" "}
+                          {Math.min(
+                            50,
+                            completedTasks.length - visibleCompletedTasks.length,
+                          )}{" "}
+                          más · {completedTasks.length - visibleCompletedTasks.length}{" "}
+                          restantes
+                        </button>
+                      )}
                     </section>
                   )}
                 </div>
@@ -1090,7 +1126,7 @@ export default function ListDetailPage() {
                   >
                     <div className="space-y-0 pt-2">
                       <AnimatePresence mode="popLayout">
-                        {archivedTasks.map((task) => (
+                        {visibleArchivedTasks.map((task) => (
                           <ArchivedTaskItem
                             key={task.id}
                             task={task}
@@ -1099,6 +1135,22 @@ export default function ListDetailPage() {
                           />
                         ))}
                       </AnimatePresence>
+                      {archivedTasks.length > visibleArchivedTasks.length && (
+                        <button
+                          type="button"
+                          onClick={() => setArchivedLimit((c) => c + 50)}
+                          className="mt-3 w-full h-10 rounded-xl text-sm font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                          style={{ color: "var(--text-link)" }}
+                        >
+                          Mostrar{" "}
+                          {Math.min(
+                            50,
+                            archivedTasks.length - visibleArchivedTasks.length,
+                          )}{" "}
+                          más · {archivedTasks.length - visibleArchivedTasks.length}{" "}
+                          restantes
+                        </button>
+                      )}
                     </div>
                   </motion.div>
                 )}
