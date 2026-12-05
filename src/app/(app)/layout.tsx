@@ -1,11 +1,13 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/authStore";
 import { useListStore } from "@/stores/listStore";
 import { useTeamStore } from "@/stores/teamStore";
 import { useTaskStore } from "@/stores/taskStore";
+import { useActivityStore } from "@/stores/activityStore";
 import AppLayout from "@/components/layout/AppLayout";
 
 export default function AuthenticatedLayout({
@@ -14,11 +16,18 @@ export default function AuthenticatedLayout({
   children: React.ReactNode;
 }) {
   const router = useRouter();
-  const { isAuthenticated, isAuthReady, user } = useAuthStore();
-  const { lists, subscribeToLists, unsubscribeFromLists } = useListStore();
-  const { subscribeToList, unsubscribeFromList, unsubscribeAll } =
-    useTaskStore();
-  const { subscribeToTeams, unsubscribeFromTeams } = useTeamStore();
+  const { isAuthenticated, isAuthReady, user } = useAuthStore(
+    useShallow((s) => ({ isAuthenticated: s.isAuthenticated, isAuthReady: s.isAuthReady, user: s.user })),
+  );
+  const { lists, subscribeToLists, unsubscribeFromLists } = useListStore(
+    useShallow((s) => ({ lists: s.lists, subscribeToLists: s.subscribeToLists, unsubscribeFromLists: s.unsubscribeFromLists })),
+  );
+  const { subscribeToList, unsubscribeFromList, unsubscribeAll } = useTaskStore(
+    useShallow((s) => ({ subscribeToList: s.subscribeToList, unsubscribeFromList: s.unsubscribeFromList, unsubscribeAll: s.unsubscribeAll })),
+  );
+  const { subscribeToTeams, unsubscribeFromTeams } = useTeamStore(
+    useShallow((s) => ({ subscribeToTeams: s.subscribeToTeams, unsubscribeFromTeams: s.unsubscribeFromTeams })),
+  );
 
   useEffect(() => {
     if (isAuthReady && !isAuthenticated) {
@@ -44,7 +53,13 @@ export default function AuthenticatedLayout({
     });
   }, [lists, subscribeToList, unsubscribeFromList]);
 
-  useEffect(() => () => unsubscribeAll(), [unsubscribeAll]);
+  useEffect(
+    () => () => {
+      unsubscribeAll();
+      useActivityStore.getState().cleanup();
+    },
+    [unsubscribeAll],
+  );
 
   // Subscribe to teams when user is authenticated
   useEffect(() => {

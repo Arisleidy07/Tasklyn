@@ -336,6 +336,31 @@ function createHistoryEntry(
   };
 }
 
+/** Team activity entry for archive/restore of a team task (non-blocking). */
+function logTaskLifecycle(
+  task: Task,
+  action: "task_archived" | "task_restored",
+  verb: string,
+) {
+  const currentUser = useAuthStore.getState().user;
+  const list = useListStore
+    .getState()
+    .lists.find((l) => l.id === task.listId);
+  if (!currentUser || !list?.teamId) return;
+  void logTeamActivity(list.teamId, {
+    teamId: list.teamId,
+    userId: currentUser.id,
+    userName: currentUser.name,
+    userPhotoURL: currentUser.photoURL,
+    action,
+    entityType: "task",
+    entityId: task.id,
+    entityName: task.title,
+    detail: `${currentUser.name} ${verb} "${task.title}"`,
+    metadata: { listId: task.listId },
+  });
+}
+
 export const useTaskStore = create<TaskState>((set, get) => ({
   tasks: [],
   isLoading: false,
@@ -759,7 +784,36 @@ export const useTaskStore = create<TaskState>((set, get) => ({
         entityType: "task",
         entityId: task.id,
         entityName: task.title,
-        detail: `${currentUser.name} asignó "${task.title}" a ${updates.assignedTo || "nadie"}`,
+        detail: updates.assignedTo
+          ? `${currentUser.name} asignó "${task.title}"`
+          : `${currentUser.name} quitó la asignación de "${task.title}"`,
+        metadata: {
+          listId: task.listId,
+          assignedTo: updates.assignedTo || null,
+          previousAssignee: task.assignedTo || null,
+        },
+      });
+    }
+
+    // Other edits are logged once per save so the team's Historial
+    // empresarial shows who changed what.
+    const editEntries = entries.filter((entry) => entry.action !== "assigned");
+    if (currentUser && list?.teamId && editEntries.length > 0) {
+      logTeamActivity(list.teamId, {
+        teamId: list.teamId,
+        userId: currentUser.id,
+        userName: currentUser.name,
+        userPhotoURL: currentUser.photoURL,
+        action: "task_updated",
+        entityType: "task",
+        entityId: task.id,
+        entityName: updates.title || task.title,
+        detail: editEntries
+          .map((entry) => entry.details)
+          .filter(Boolean)
+          .join(" · ")
+          .slice(0, 400),
+        metadata: { listId: task.listId },
       });
     }
 
@@ -837,6 +891,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     );
     const { id: _archivedEntryId, ...archivedEntryData } = archivedEntry;
     void addTaskHistoryEntry(id, archivedEntryData).catch(() => {});
+    logTaskLifecycle(task, "task_archived", "archivó");
   },
 
   unarchiveTask: async (id, performedBy) => {
@@ -855,6 +910,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     );
     const { id: _restoredEntryId, ...restoredEntryData } = restoredEntry;
     void addTaskHistoryEntry(id, restoredEntryData).catch(() => {});
+    logTaskLifecycle(task, "task_restored", "restauró");
   },
 
   completeTask: async (

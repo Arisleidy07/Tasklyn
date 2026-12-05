@@ -18,9 +18,12 @@ export default function ServiceWorkerRegistration() {
       navigator.serviceWorker
         .register("/sw.js")
         .then((reg) => {
-          // Check for updates immediately and then every 60s
-          reg.update();
-          setInterval(() => reg.update(), 60_000);
+          // Check for a new deploy when the app comes back to the foreground
+          // (instead of polling every minute in the background).
+          const checkForUpdate = () => {
+            if (document.visibilityState === "visible") void reg.update().catch(() => {});
+          };
+          document.addEventListener("visibilitychange", checkForUpdate);
 
           // If a new SW is waiting, skip waiting to activate it now
           if (reg.waiting) {

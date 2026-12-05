@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import React, { useState } from "react";
 import type { MemberRole, TaskList } from "@/types";
 import { useAuthStore } from "@/stores/authStore";
@@ -26,8 +27,12 @@ export default function PremiumMembersPanel({
   isOpen,
   onClose,
 }: PremiumMembersPanelProps) {
-  const { user } = useAuthStore();
-  const { createInvitation } = useInvitationStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
+  const { createInvitation } = useInvitationStore(
+    useShallow((s) => ({ createInvitation: s.createInvitation })),
+  );
   const [role, setRole] = useState<MemberRole>("viewer");
   const [isSharing, setIsSharing] = useState(false);
   const [result, setResult] = useState<"copied" | "shared" | null>(null);

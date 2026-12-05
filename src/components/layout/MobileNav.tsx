@@ -2,14 +2,14 @@
 
 import React from "react";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { useOptimisticNav } from "@/hooks/useOptimisticNav";
 import { LayoutDashboard, FolderOpen, Bell, User, Users } from "lucide-react";
 import { useNotificationStore } from "@/stores/notificationStore";
 import { cn } from "@/lib/utils";
 
 export default function MobileNav() {
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
+  const { resolve, onNavigate } = useOptimisticNav();
+  const { pathname, searchParams } = resolve();
   const view = searchParams.get("view");
   const section = searchParams.get("section");
   const unreadCount = useNotificationStore((s) => s.unreadCount);
@@ -57,7 +57,8 @@ export default function MobileNav() {
             <Link
               key={item.name}
               href={item.href}
-              className="flex flex-col items-center justify-center gap-1 flex-1 h-full relative transition-all duration-200 active:scale-90"
+              onClick={() => onNavigate(item.href)}
+              className="flex flex-col items-center justify-center gap-1 flex-1 h-full relative transition-[color,transform] duration-150 active:scale-90 touch-manipulation"
               style={{ color: active ? "#2563eb" : "var(--text-tertiary)" }}
             >
               {active && (

@@ -53,7 +53,7 @@ export const metadata: Metadata = {
     images: ["/icons/icon-1024.png"],
   },
   robots: { index: true, follow: true },
-  manifest: "/manifest.json?v=2",
+  manifest: "/manifest.json?v=3",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
@@ -67,7 +67,7 @@ export const metadata: Metadata = {
     ],
     apple: [
       {
-        url: "/icons/apple-touch-icon.png?v=2",
+        url: "/icons/apple-touch-icon.png?v=3",
         sizes: "180x180",
         type: "image/png",
       },
@@ -119,6 +119,12 @@ export default function RootLayout({
                 } catch(e) {
                   document.documentElement.setAttribute('data-theme', 'light');
                 }
+                try {
+                  var p = location.pathname;
+                  if (sessionStorage.getItem('tasklyn-intro-shown') === 'true' || p.indexOf('/invite') === 0) {
+                    document.documentElement.classList.add('tl-intro-skip');
+                  }
+                } catch(e) {}
               })();
             `,
           }}
@@ -131,10 +137,9 @@ export default function RootLayout({
           color: "var(--text-primary)",
         }}
       >
-        <StartupIntro>
-          <AuthProvider>{children}</AuthProvider>
-          <ServiceWorkerRegistration />
-        </StartupIntro>
+        <AuthProvider>{children}</AuthProvider>
+        <ServiceWorkerRegistration />
+        <StartupIntro />
       </body>
     </html>
   );

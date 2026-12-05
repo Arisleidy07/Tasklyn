@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import React, { useState, useEffect, useMemo } from "react";
 import { motion } from "framer-motion";
 import { useUserProfiles } from "@/hooks/useUserProfiles";
@@ -441,7 +442,9 @@ function KPICard({
 }
 
 export default function TeamDashboardPage() {
-  const { user } = useAuthStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
   // Captured once per mount: "days left" on goals doesn't need to tick live.
   const [renderNow] = useState(() => Date.now());
   const {
@@ -452,9 +455,13 @@ export default function TeamDashboardPage() {
     subscribeToGoals,
     unsubscribeFromGoals,
     createGoal,
-  } = useTeamStore();
+  } = useTeamStore(
+    useShallow((s) => ({ teams: s.teams, currentTeam: s.currentTeam, setCurrentTeam: s.setCurrentTeam, goals: s.goals, subscribeToGoals: s.subscribeToGoals, unsubscribeFromGoals: s.unsubscribeFromGoals, createGoal: s.createGoal })),
+  );
   const tasks = useTaskStore((s) => s.tasks);
-  const { getUserLists } = useListStore();
+  const { getUserLists } = useListStore(
+    useShallow((s) => ({ getUserLists: s.getUserLists })),
+  );
   const [selectedPeriod, setSelectedPeriod] = useState<
     "today" | "week" | "month" | "year"
   >("month");

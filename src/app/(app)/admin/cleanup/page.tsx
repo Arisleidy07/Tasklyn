@@ -6,6 +6,7 @@
  * Delete this page after cleanup is done.
  */
 
+import { useShallow } from "zustand/react/shallow";
 import { useState } from "react";
 import { useAuthStore } from "@/stores/authStore";
 import {
@@ -15,7 +16,9 @@ import {
 } from "@/lib/cleanupPersonalTeams";
 
 export default function CleanupPage() {
-  const { user } = useAuthStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
   const [found, setFound] = useState<PersonalTeamInfo[]>([]);
   const [status, setStatus] = useState<string>("");
   const [loading, setLoading] = useState(false);

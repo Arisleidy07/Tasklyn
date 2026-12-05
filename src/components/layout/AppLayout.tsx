@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { motion } from "framer-motion";
 import Sidebar from "./Sidebar";
 import MobileSidebar from "./MobileSidebar";
 import MobileNav from "./MobileNav";
@@ -42,12 +41,12 @@ export default function AppLayout({ children }: AppLayoutProps) {
         theme === "light" && "app-theme-light",
       )}
     >
-      {/* Premium animated background — only shown in dark theme */}
+      {/* Premium animated background — only rendered in dark theme (it used to
+          keep animating large blurred layers invisibly in light mode). On
+          phones/tablets and with reduced motion it stays static (globals.css). */}
+      {theme === "dark" && (
       <div
-        className={cn(
-          "pointer-events-none fixed inset-0 z-0 overflow-hidden",
-          theme === "light" && "opacity-0",
-        )}
+        className="app-ambient pointer-events-none fixed inset-0 z-0 overflow-hidden"
         aria-hidden
       >
         {/* Primary large glow orbs */}
@@ -73,6 +72,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
           }}
         />
       </div>
+      )}
 
       {/* Sidebar — hidden on mobile */}
       <div className="hidden md:block">
@@ -93,14 +93,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
             : "md:ml-[264px]",
         )}
       >
-        <motion.div
-          key="page"
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-        >
-          {children}
-        </motion.div>
+        <div className="app-page-enter">{children}</div>
       </main>
 
       {/* Bottom nav — visible only on mobile */}

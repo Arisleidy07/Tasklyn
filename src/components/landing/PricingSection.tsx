@@ -3,6 +3,7 @@
 // ============================================
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import { motion } from "framer-motion";
 import type { PlanType } from "@/types/subscription";
 import PlanCards from "@/components/pricing/PlanCards";
@@ -17,7 +18,9 @@ export default function PricingSection({
   onSelectPlan,
   isLoading,
 }: PricingSectionProps) {
-  const { user } = useAuthStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
   const currentPlan = user?.plan ?? "free";
 
   return (

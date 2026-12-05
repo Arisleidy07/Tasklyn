@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import React, { useState, useEffect } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/authStore";
@@ -45,22 +46,30 @@ export default function DashboardPage() {
   const activeTab: "todas" | "personal" | "shared" =
     view === "shared" ? "shared" : view === "personal" ? "personal" : "todas";
 
-  const { user } = useAuthStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
   const {
     getListsWithoutTeam,
     getSharedLists,
     getUserLists,
     lists,
     isLoading: listsLoading,
-  } = useListStore();
+  } = useListStore(
+    useShallow((s) => ({ getListsWithoutTeam: s.getListsWithoutTeam, getSharedLists: s.getSharedLists, getUserLists: s.getUserLists, lists: s.lists, isLoading: s.isLoading })),
+  );
   const tasks = useTaskStore((s) => s.tasks);
-  const { theme } = useUIStore();
+  const { theme } = useUIStore(
+    useShallow((s) => ({ theme: s.theme })),
+  );
   const {
     activities,
     subscribeToUserActivity,
     subscribeToListActivity,
     cleanup,
-  } = useActivityStore();
+  } = useActivityStore(
+    useShallow((s) => ({ activities: s.activities, subscribeToUserActivity: s.subscribeToUserActivity, subscribeToListActivity: s.subscribeToListActivity, cleanup: s.cleanup })),
+  );
 
   const [showCreateModal, setShowCreateModal] = useState(false);
 
@@ -77,13 +86,15 @@ export default function DashboardPage() {
       subscribeToListActivity(list.id);
     });
 
-    return () => {
-      cleanup();
-    };
+    // Listeners stay alive across page switches (the app layout tears them
+    // down on sign-out), so returning here is instant instead of re-opening
+    // one Firestore listener per list/team on every visit.
   }, [user?.id, lists.length]);
 
   // All data calculations BEFORE any conditional returns
-  const { reorderLists } = useListStore();
+  const { reorderLists } = useListStore(
+    useShallow((s) => ({ reorderLists: s.reorderLists })),
+  );
   const personalLists = user
     ? [...getListsWithoutTeam(user.id)].sort(
         (a, b) => (a.order ?? 0) - (b.order ?? 0),

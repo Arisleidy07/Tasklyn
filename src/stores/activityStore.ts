@@ -62,7 +62,49 @@ interface ActivityState {
   cleanup: () => void;
 }
 
-export const useActivityStore = create<ActivityState>((set, get) => ({
+// Snapshots from many listeners (user + every list + every team) arrive in
+// bursts. Buffer them and merge once per animation frame: one store update and
+// one re-render instead of one per listener, and timestamps parsed once.
+const ts = (a: ActivityItem) => Date.parse(a.timestamp) || 0;
+let pendingBatches: ActivityItem[][] = [];
+let flushScheduled = false;
+
+export const useActivityStore = create<ActivityState>((set, get) => {
+  const enqueue = (incoming: ActivityItem[]) => {
+    if (incoming.length === 0) return;
+    pendingBatches.push(incoming);
+    if (flushScheduled) return;
+    flushScheduled = true;
+    const flush = () => {
+      flushScheduled = false;
+      const batches = pendingBatches;
+      pendingBatches = [];
+      set((state) => {
+        const byId = new Map<string, ActivityItem>();
+        for (const a of state.activities) byId.set(a.id, a);
+        let added = false;
+        for (const batch of batches) {
+          for (const a of batch) {
+            if (!byId.has(a.id)) {
+              byId.set(a.id, a);
+              added = true;
+            }
+          }
+        }
+        if (!added) return state;
+        const merged = Array.from(byId.values())
+          .map((a) => [ts(a), a] as const)
+          .sort((x, y) => y[0] - x[0])
+          .slice(0, 100)
+          .map(([, a]) => a);
+        return { activities: merged };
+      });
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(flush);
+    else setTimeout(flush, 16);
+  };
+
+  return {
   activities: [],
   loading: false,
   error: null,
@@ -80,22 +122,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
       currentUnsub();
     }
 
-    const unsubscribe = subscribeToUserActivity(userId, (activities) => {
-      set((state) => {
-        // Merge new activities with existing ones, removing duplicates
-        const existingIds = new Set(state.activities.map((a) => a.id));
-        const newActivities = activities.filter((a) => !existingIds.has(a.id));
-
-        const merged = [...newActivities, ...state.activities]
-          .sort(
-            (a, b) =>
-              new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-          )
-          .slice(0, 100); // Keep last 100 activities
-
-        return { activities: merged };
-      });
-    });
+    const unsubscribe = subscribeToUserActivity(userId, (activities) => enqueue(activities));
 
     set({ unsubscribeUser: unsubscribe });
   },
@@ -104,21 +131,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     const existing = get().unsubscribeLists.get(listId);
     if (existing) return; // Already subscribed
 
-    const unsubscribe = subscribeToListActivity(listId, (activities) => {
-      set((state) => {
-        const existingIds = new Set(state.activities.map((a) => a.id));
-        const newActivities = activities.filter((a) => !existingIds.has(a.id));
-
-        const merged = [...newActivities, ...state.activities]
-          .sort(
-            (a, b) =>
-              new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-          )
-          .slice(0, 100);
-
-        return { activities: merged };
-      });
-    });
+    const unsubscribe = subscribeToListActivity(listId, (activities) => enqueue(activities));
 
     set((state) => ({
       unsubscribeLists: new Map(state.unsubscribeLists).set(
@@ -144,21 +157,7 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
     const existing = get().unsubscribeTeams.get(teamId);
     if (existing) return;
 
-    const unsubscribe = subscribeToTeamActivity(teamId, (activities) => {
-      set((state) => {
-        const existingIds = new Set(state.activities.map((a) => a.id));
-        const newActivities = activities.filter((a) => !existingIds.has(a.id));
-
-        const merged = [...newActivities, ...state.activities]
-          .sort(
-            (a, b) =>
-              new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-          )
-          .slice(0, 100);
-
-        return { activities: merged };
-      });
-    });
+    const unsubscribe = subscribeToTeamActivity(teamId, (activities) => enqueue(activities));
 
     set((state) => ({
       unsubscribeTeams: new Map(state.unsubscribeTeams).set(
@@ -228,4 +227,5 @@ export const useActivityStore = create<ActivityState>((set, get) => ({
       unsubscribeTeams: new Map(),
     });
   },
-}));
+  };
+});

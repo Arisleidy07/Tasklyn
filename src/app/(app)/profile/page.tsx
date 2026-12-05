@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import React, { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/authStore";
@@ -54,10 +55,16 @@ import { PLAN_FEATURES, type Plan } from "@/types";
 
 export default function ProfilePage() {
   const router = useRouter();
-  const { user, logout, updateUser } = useAuthStore();
-  const { lists } = useListStore();
+  const { user, logout, updateUser } = useAuthStore(
+    useShallow((s) => ({ user: s.user, logout: s.logout, updateUser: s.updateUser })),
+  );
+  const { lists } = useListStore(
+    useShallow((s) => ({ lists: s.lists })),
+  );
   const tasks = useTaskStore((s) => s.tasks);
-  const { theme, toggleTheme } = useUIStore();
+  const { theme, toggleTheme } = useUIStore(
+    useShallow((s) => ({ theme: s.theme, toggleTheme: s.toggleTheme })),
+  );
   const [showEditProfile, setShowEditProfile] = useState(false);
   const [editName, setEditName] = useState("");
   const [editPhotoURL, setEditPhotoURL] = useState("");

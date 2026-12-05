@@ -1,19 +1,24 @@
-const CACHE_NAME = "tasklyn-v11";
+const CACHE_NAME = "tasklyn-v12";
+// Small, always-needed assets only. The intro video is NOT handled by the SW:
+// media requests use HTTP Range, and answering them with a cached full 200
+// response breaks playback on iOS Safari. The browser HTTP cache serves it.
 const STATIC_ASSETS = [
-  "/",
   "/manifest.json",
   "/favicon.svg",
   "/T.PNG",
-  "/ANIMACION-TASKLYN.mp4",
-  "/ANIMACION-TASKLYN-WHITE.mp4",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/apple-touch-icon.png",
-  "/icons/splash-logo.png",
   "/icons/favicon-16.png",
   "/icons/favicon-32.png",
   "/icons/favicon-48.png",
 ];
+
+// Immutable or rarely-changing static files that are safe to serve cache-first.
+const isCacheableAsset = (url) =>
+  url.pathname.startsWith("/_next/static/") ||
+  url.pathname.startsWith("/icons/") ||
+  /\.(?:png|jpe?g|svg|webp|avif|ico|woff2?)$/i.test(url.pathname);
 
 // Force skip waiting on install — activate immediately
 self.addEventListener("install", (event) => {
@@ -41,6 +46,13 @@ self.addEventListener("activate", (event) => {
             .map((key) => caches.delete(key)),
         ),
       )
+      // Navigation preload: the HTML request starts in parallel with the SW
+      // boot instead of waiting for it (faster cold starts, esp. the PWA).
+      .then(() =>
+        self.registration.navigationPreload
+          ? self.registration.navigationPreload.enable().catch(() => {})
+          : undefined,
+      )
       .then(() => self.clients.claim()),
   );
 });
@@ -52,71 +64,52 @@ self.addEventListener("message", (event) => {
   }
 });
 
-// Cache network responses for same-origin GET requests, but never intercept
-// external scripts or API calls.
+// Only two strategies, applied narrowly:
+//  - HTML navigations: network-first (latest deploy), cached copy offline.
+//  - Hashed build assets / icons / fonts / images: cache-first.
+// Everything else (API routes, RSC payloads, video, Firebase) goes straight to
+// the network untouched — caching those served stale data and broke media.
 self.addEventListener("fetch", (event) => {
-  if (event.request.method !== "GET") return;
-  const url = event.request.url;
-  if (url.includes("firestore.googleapis.com")) return;
-  if (url.includes("identitytoolkit.googleapis.com")) return;
-  if (url.includes("gstatic.com")) return;
-  if (url.includes("googleapis.com")) return;
-  if (!url.startsWith(self.location.origin)) return;
+  const req = event.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/api/")) return;
+  if (url.searchParams.has("_rsc") || req.headers.get("RSC")) return;
+  if (req.headers.get("range")) return;
 
-  const isNavigate =
-    event.request.mode === "navigate" ||
-    (event.request.headers.get("accept") || "").includes("text/html");
-
-  // HTML navigations: network-first so users always get the latest deploy.
-  // Hashed build assets and icons: cache-first (they are immutable).
-  if (isNavigate) {
+  if (req.mode === "navigate") {
     event.respondWith(
-      fetch(event.request)
-        .then((response) => {
+      (async () => {
+        try {
+          const preloaded = await event.preloadResponse;
+          const response = preloaded || (await fetch(req));
           if (response && response.status === 200) {
             const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
           }
           return response;
-        })
-        .catch(() =>
-          caches.match(event.request).then(
-            (cached) =>
-              cached ||
-              caches.match("/").then(
-                (fallback) =>
-                  fallback ||
-                  new Response("Offline", { status: 503, statusText: "Offline" }),
-              ),
-          ),
-        ),
+        } catch {
+          const cached = (await caches.match(req)) || (await caches.match("/dashboard"));
+          return cached || new Response("Offline", { status: 503, statusText: "Offline" });
+        }
+      })(),
     );
     return;
   }
 
+  if (!isCacheableAsset(url)) return;
+
   event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      if (cachedResponse) {
-        return cachedResponse;
-      }
-      return fetch(event.request)
-        .then((response) => {
-          if (response && response.status === 200) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => {
-              cache.put(event.request, clone);
-            });
-          }
-          return response;
-        })
-        .catch((err) => {
-          console.error("[SW] Fetch failed:", err);
-          return new Response("Not found in cache", {
-            status: 404,
-            statusText: "Not Found",
-            headers: { "Content-Type": "text/plain" },
-          });
-        });
+    caches.match(req).then((cached) => {
+      if (cached) return cached;
+      return fetch(req).then((response) => {
+        if (response && response.status === 200 && response.type === "basic") {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+        }
+        return response;
+      });
     }),
   );
 });

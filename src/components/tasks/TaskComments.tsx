@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAuthStore } from "@/stores/authStore";
@@ -49,7 +50,9 @@ export default function TaskComments({
   listId,
   memberNames,
 }: TaskCommentsProps) {
-  const { user } = useAuthStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
   const [comments, setComments] = useState<TaskComment[]>([]);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);

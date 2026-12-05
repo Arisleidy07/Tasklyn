@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import React, { useState, useEffect, useMemo } from "react";
 import { motion } from "framer-motion";
 import { useRouter } from "next/navigation";
@@ -135,16 +136,24 @@ function groupByDate(entries: ActivityItem[]) {
 }
 
 export default function ActivityPage() {
-  const { user } = useAuthStore();
-  const { lists, getUserLists } = useListStore();
-  const { currentTeam, teams } = useTeamStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
+  const { lists, getUserLists } = useListStore(
+    useShallow((s) => ({ lists: s.lists, getUserLists: s.getUserLists })),
+  );
+  const { currentTeam, teams } = useTeamStore(
+    useShallow((s) => ({ currentTeam: s.currentTeam, teams: s.teams })),
+  );
   const {
     activities,
     subscribeToUserActivity,
     subscribeToListActivity,
     subscribeToTeamActivity,
     cleanup,
-  } = useActivityStore();
+  } = useActivityStore(
+    useShallow((s) => ({ activities: s.activities, subscribeToUserActivity: s.subscribeToUserActivity, subscribeToListActivity: s.subscribeToListActivity, subscribeToTeamActivity: s.subscribeToTeamActivity, cleanup: s.cleanup })),
+  );
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<ActionFilter>("all");
@@ -167,9 +176,9 @@ export default function ActivityPage() {
       subscribeToTeamActivity(team.id);
     });
 
-    return () => {
-      cleanup();
-    };
+    // Listeners stay alive across page switches (the app layout tears them
+    // down on sign-out), so returning here is instant instead of re-opening
+    // one Firestore listener per list/team on every visit.
   }, [user?.id, lists.length, teams.length]);
 
   // Filter and search activities

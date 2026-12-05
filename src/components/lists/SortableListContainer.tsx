@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import React, { useCallback } from "react";
 import {
   DndContext,
@@ -208,7 +209,9 @@ export function SortableListContainer({
 
 // ── Hook: useSortableLists ────────────────────────────────────────────────────
 export function useSortableLists(initialLists: TaskList[]) {
-  const { reorderLists } = useListStore();
+  const { reorderLists } = useListStore(
+    useShallow((s) => ({ reorderLists: s.reorderLists })),
+  );
 
   const handleReorder = useCallback(
     (newOrder: TaskList[]) => {

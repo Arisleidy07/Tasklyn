@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import { useEffect, useCallback, useState } from "react";
 import {
   subscribeToToasts,
@@ -36,7 +37,9 @@ export function useNotifications() {
  * Hook para contador de notificaciones no leídas (badge).
  */
 export function useUnreadCount() {
-  const { notifications } = useNotificationStore();
+  const { notifications } = useNotificationStore(
+    useShallow((s) => ({ notifications: s.notifications })),
+  );
   return notifications.filter((n) => !n.read).length;
 }
 

@@ -3,6 +3,7 @@
 // ============================================
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
@@ -33,7 +34,9 @@ export default function SubscriptionUpgradeModal({
   onClose,
 }: SubscriptionUpgradeModalProps) {
   const router = useRouter();
-  const { user } = useAuthStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
   const { plans, loading: plansLoading, error: plansError } = usePayPalPlans();
   const [status, setStatus] = useState<PaymentStatus>("idle");
   const [statusMessage, setStatusMessage] = useState<string | undefined>();

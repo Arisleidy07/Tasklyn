@@ -24,39 +24,50 @@ import { arrayUnion, doc, updateDoc } from "firebase/firestore";
  * - Checks for upcoming due dates
  */
 export function useNotificationEngine() {
-  const user = useAuthStore((s) => s.user);
+  // Depend on the id only: the profile object changes on every user-doc
+  // snapshot and must not re-run subscriptions or FCM registration.
+  const userId = useAuthStore((s) => s.user?.id ?? null);
   const subscribe = useNotificationStore((s) => s.subscribe);
   const unsubscribe = useNotificationStore((s) => s.unsubscribe);
-  const tasks = useTaskStore((s) => s.tasks);
+  const hasTasks = useTaskStore((s) => s.tasks.length > 0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const dueSoonNotifiedRef = useRef<Set<string>>(new Set());
   const dueNowNotifiedRef = useRef<Set<string>>(new Set());
 
   // Subscribe to user notifications on mount
   useEffect(() => {
-    if (!user) return;
-    subscribe(user.id);
+    if (!userId) return;
+    subscribe(userId);
     return () => unsubscribe();
-  }, [user, subscribe, unsubscribe]);
+  }, [userId, subscribe, unsubscribe]);
 
   // Register service worker & FCM on mount
+  // Deferred until the browser is idle so FCM never competes with first paint.
   useEffect(() => {
-    void registerServiceWorker();
-    const unsubscribe = registerForegroundHandler((payload) => {
-      if (payload.title && payload.body) {
-        showInAppNotification(payload.title, payload.body);
+    if (!userId) return;
+    let unsubscribe: (() => void) | undefined;
+    const run = () => {
+      void registerServiceWorker();
+      unsubscribe = registerForegroundHandler((payload) => {
+        if (payload.title && payload.body) {
+          showInAppNotification(payload.title, payload.body);
+        }
+      });
+      if (
+        typeof Notification === "undefined" ||
+        Notification.permission === "denied"
+      ) {
+        return;
       }
-    });
-
-    if (
-      user &&
-      typeof Notification !== "undefined" &&
-      Notification.permission !== "denied"
-    ) {
       void requestNotificationPermission()
         .then(async (token) => {
           if (!token) return;
-          await updateDoc(doc(db, "users", user.id), {
+          // Skip the write when this device's token is already stored.
+          const known = (
+            useAuthStore.getState().user as { notificationTokens?: unknown } | null
+          )?.notificationTokens;
+          if (Array.isArray(known) && known.includes(token)) return;
+          await updateDoc(doc(db, "users", userId), {
             notificationTokens: arrayUnion(token),
           });
         })
@@ -66,17 +77,30 @@ export function useNotificationEngine() {
             error,
           );
         });
-    }
-
-    return unsubscribe;
-  }, [user]);
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const idleId = w.requestIdleCallback
+      ? w.requestIdleCallback(run, { timeout: 4000 })
+      : window.setTimeout(run, 2500);
+    return () => {
+      if (w.cancelIdleCallback) w.cancelIdleCallback(idleId);
+      else window.clearTimeout(idleId);
+      unsubscribe?.();
+    };
+  }, [userId]);
 
   // Periodic check for reminders and due dates
+  // Reads the latest tasks from the store at check time instead of re-running
+  // (and re-scanning every task) on each snapshot.
   useEffect(() => {
-    if (!user || tasks.length === 0) return;
+    if (!userId || !hasTasks) return;
 
     const checkRemindersAndDueDates = () => {
       const now = new Date();
+      const tasks = useTaskStore.getState().tasks;
 
       tasks.forEach((task) => {
         if (task.status === "completed") return;
@@ -101,7 +125,7 @@ export function useNotificationEngine() {
                   .map((m) => m.userId)
                   .filter(Boolean);
               }
-              if (recipientIds.length === 0) recipientIds = [user.id];
+              if (recipientIds.length === 0) recipientIds = [userId];
               recipientIds.forEach((uid) => {
                 if (uid) void notifyReminder(uid, task.title, task.id, task.listId);
               });
@@ -132,7 +156,7 @@ export function useNotificationEngine() {
             !dueSoonNotifiedRef.current.has(task.id)
           ) {
             notifyDueSoon(
-              user.id,
+              userId,
               task.title,
               task.dueTime ? `${task.dueDate} · ${task.dueTime}` : task.dueDate,
               task.id,
@@ -147,19 +171,20 @@ export function useNotificationEngine() {
             diffHours > -10 / 60 &&
             !dueNowNotifiedRef.current.has(task.id)
           ) {
-            notifyDueSoon(user.id, task.title, "Ahora", task.id, task.listId);
+            notifyDueSoon(userId, task.title, "Ahora", task.id, task.listId);
             dueNowNotifiedRef.current.add(task.id);
           }
         }
       });
     };
 
-    // Check immediately and every 5 minutes
-    checkRemindersAndDueDates();
-    intervalRef.current = setInterval(checkRemindersAndDueDates, 5 * 60 * 1000);
+    // First check once the UI has settled, then every minute.
+    const first = window.setTimeout(checkRemindersAndDueDates, 3000);
+    intervalRef.current = setInterval(checkRemindersAndDueDates, 60 * 1000);
 
     return () => {
+      window.clearTimeout(first);
       if (intervalRef.current) clearInterval(intervalRef.current);
     };
-  }, [user, tasks]);
+  }, [userId, hasTasks]);
 }

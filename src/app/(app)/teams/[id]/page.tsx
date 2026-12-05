@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { useParams, useRouter } from "next/navigation";
+import React, { useState, useEffect, useMemo } from "react";
+import Link from "next/link";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import { useAuthStore } from "@/stores/authStore";
 import { useTeamStore } from "@/stores/teamStore";
@@ -12,10 +13,14 @@ import ConfirmDeleteDialog from "@/components/ui/ConfirmDeleteDialog";
 import Button from "@/components/ui/Button";
 import Avatar from "@/components/ui/Avatar";
 import TeamImage from "@/components/ui/TeamImage";
-import Modal from "@/components/ui/Modal";
 import CreateListModal from "@/components/lists/CreateListModal";
 import DeleteTeamModal from "@/components/teams/DeleteTeamModal";
 import EditTeamModal from "@/components/teams/EditTeamModal";
+import TeamInviteModal from "@/components/teams/TeamInviteModal";
+import TeamRanking from "@/components/teams/TeamRanking";
+import Dropdown from "@/components/ui/Dropdown";
+import { useTeamTasks } from "@/hooks/useTeamTasks";
+import { computeRanking } from "@/lib/ranking";
 import {
   SortableListContainer,
   SortableListItem,
@@ -40,32 +45,24 @@ import {
   Edit3,
   X,
   Check,
-  Activity,
+  History,
   Trophy,
-  Zap,
-  Copy,
-  Mail,
+  Link2,
   Calendar,
-  FileText,
   AlertCircle,
   ClipboardList,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   getUser,
-  getUserByEmail,
   subscribeToTeamActivity,
-  createTeamInvitation,
-  createNotification,
   type TeamActivityEntry,
 } from "@/lib/firestore";
 import type { User as UserType } from "@/types";
 import type { SubcollectionTeamMember } from "@/lib/firestore";
-import FormList from "@/components/forms/FormList";
 import ReportsList from "@/components/reports/ReportsList";
 import ReportDetail from "@/components/reports/ReportDetail";
 import { openLinkedReportTask } from "@/lib/reportNavigation";
-import { useFormStore } from "@/stores/formStore";
 
 interface MemberProfile extends UserType {
   role: "owner" | "admin" | "member" | "viewer";
@@ -78,22 +75,21 @@ type TabId =
   | "panel"
   | "lists"
   | "members"
-  | "activity"
   | "ranking"
   | "reports"
-  | "forms"
   | "config";
 
 const TABS: { id: TabId; label: string; icon: React.ElementType }[] = [
   { id: "panel", label: "Panel", icon: BarChart3 },
   { id: "lists", label: "Listas", icon: FolderOpen },
   { id: "members", label: "Miembros", icon: Users },
-  { id: "activity", label: "Actividad", icon: Activity },
   { id: "ranking", label: "Ranking", icon: Trophy },
   { id: "reports", label: "Reportes", icon: ClipboardList },
-  { id: "forms", label: "Formularios", icon: FileText },
   { id: "config", label: "Config.", icon: Settings },
 ];
+
+const isTabId = (v: string | null): v is TabId =>
+  !!v && TABS.some((t) => t.id === v);
 
 function getRoleIcon(role: string) {
   if (role === "owner") return <Crown size={12} className="text-yellow-500" />;
@@ -130,25 +126,26 @@ export default function TeamDetailPage() {
   } = useTeamStore();
   const tasks = useTaskStore((s) => s.tasks);
   const { lists, reorderLists } = useListStore();
-  const { subscribeToTeamForms, unsubscribeFromTeamForms } = useFormStore();
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
 
-  const [activeTab, setActiveTab] = useState<TabId>("panel");
+  const [activeTab, setActiveTab] = useState<TabId>(
+    isTabId(tabParam) ? tabParam : "panel",
+  );
+  // Every list of the team (not only those shared with the viewer).
+  const { tasks: allTeamTasks, loading: teamTasksLoading } = useTeamTasks(
+    teamId ? [teamId] : [],
+  );
   const [reportDetailId, setReportDetailId] = useState<string | null>(null);
   const [memberProfiles, setMemberProfiles] = useState<MemberProfile[]>([]);
   const [loadingProfiles, setLoadingProfiles] = useState(true);
   const [activityLog, setActivityLog] = useState<TeamActivityEntry[]>([]);
   const [showInviteModal, setShowInviteModal] = useState(false);
-  const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState<"admin" | "member" | "viewer">("member");
-  const [inviteLoading, setInviteLoading] = useState(false);
-  const [inviteError, setInviteError] = useState<string | null>(null);
-  const [inviteSuccess, setInviteSuccess] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [newTeamName, setNewTeamName] = useState("");
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<{ id: string; name: string } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [showCreateListModal, setShowCreateListModal] = useState(false);
@@ -232,12 +229,8 @@ export default function TeamDetailPage() {
       activeMembers.map(async (member) => {
         // One unreadable profile must not block the whole member list.
         const profile = await getUser(member.userId).catch(() => null);
-        const teamListIds = new Set(
-          lists.filter((l) => l.teamId === teamId).map((l) => l.id),
-        );
-        const memberTasks = tasks.filter(
+        const memberTasks = allTeamTasks.filter(
           (t) =>
-            teamListIds.has(t.listId) &&
             t.status !== "archived" &&
             (t.assignedTo === member.userId || t.completedBy === member.userId),
         );
@@ -266,21 +259,30 @@ export default function TeamDetailPage() {
     )
       .then((profiles) => setMemberProfiles(profiles))
       .finally(() => setLoadingProfiles(false));
-  }, [team?.id, team?.name, activeMemberKey, tasks, lists, teamId]);
+  }, [team?.id, team?.name, activeMemberKey, allTeamTasks, teamId]);
 
-  // Subscribe to team activity
+  // Latest team movements for the panel preview (full log: Historial).
   useEffect(() => {
     if (!teamId) return;
-    const unsub = subscribeToTeamActivity(teamId, setActivityLog, 500);
+    const unsub = subscribeToTeamActivity(teamId, setActivityLog, 5);
     return () => unsub();
   }, [teamId]);
 
-  // Subscribe to team forms
-  useEffect(() => {
-    if (!teamId) return;
-    subscribeToTeamForms(teamId);
-    return () => unsubscribeFromTeamForms();
-  }, [teamId]);
+  // Panel highlights use the same calculation as the Ranking tab.
+  const highlights = useMemo(
+    () =>
+      computeRanking(
+        allTeamTasks,
+        memberProfiles.map((m) => ({
+          userId: m.id,
+          name: m.name,
+          photoURL: m.photoURL,
+          role: m.role,
+        })),
+        "month",
+      ).rows.filter((r) => r.completed > 0),
+    [allTeamTasks, memberProfiles],
+  );
 
   if (!user || !team) {
     return (
@@ -310,9 +312,7 @@ export default function TeamDetailPage() {
   const teamLists = [...lists.filter((l) => l.teamId === teamId)].sort(
     (a, b) => (a.order ?? 0) - (b.order ?? 0),
   );
-  const teamTasks = tasks.filter(
-    (t) => t.status !== "archived" && teamLists.some((l) => l.id === t.listId),
-  );
+  const teamTasks = allTeamTasks.filter((t) => t.status !== "archived");
   const todayISO = new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD, local
   const completedCount = teamTasks.filter(
     (t) => t.status === "completed",
@@ -401,151 +401,6 @@ export default function TeamDetailPage() {
     }
   };
 
-  const handleCopyInviteLink = async () => {
-    if (!user) return;
-    try {
-      // Create a real invitation with a token
-      const { v4: uuidv4 } = await import("uuid");
-      const token = uuidv4();
-      await createTeamInvitation({
-        teamId,
-        invitedBy: user.id,
-        defaultRole: "member",
-        token,
-        expiresInDays: 7,
-      });
-      const link = `${window.location.origin}/invite/team/${token}`;
-
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(link);
-      } else {
-        const ta = document.createElement("textarea");
-        ta.value = link;
-        ta.style.position = "fixed";
-        ta.style.left = "-999999px";
-        document.body.appendChild(ta);
-        ta.focus();
-        ta.select();
-        document.execCommand("copy");
-        document.body.removeChild(ta);
-      }
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2000);
-    } catch (err) {
-      console.error("Error creating invite link:", err);
-      alert("No se pudo generar el enlace de invitación.");
-    }
-  };
-
-  const handleInvite = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const email = inviteEmail.trim().toLowerCase();
-    if (!email) return;
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-      setInviteError("Escribe un correo electrónico válido.");
-      return;
-    }
-    if (email === user.email?.toLowerCase()) {
-      setInviteError("No puedes invitarte a ti mismo.");
-      return;
-    }
-    setInviteLoading(true);
-    setInviteError(null);
-    try {
-      const foundUser = await getUserByEmail(email);
-      const alreadyMember = activeMembers.some(
-        (m) => m.userId === foundUser?.id,
-      );
-      if (alreadyMember) {
-        setInviteError("Este usuario ya es miembro del equipo.");
-        return;
-      }
-      const { doc, setDoc, collection, getDocs, query, where } = await import(
-        "firebase/firestore"
-      );
-      const { db } = await import("@/lib/firebase");
-      const pendingSnap = await getDocs(
-        query(
-          collection(db, "invitations"),
-          where("teamId", "==", teamId),
-          where("invitedEmail", "==", email),
-          where("status", "==", "pending"),
-        ),
-      );
-      if (
-        pendingSnap.docs.some((d) => {
-          const exp = d.data().expiresAt;
-          return !exp || new Date(exp) > new Date();
-        })
-      ) {
-        setInviteError("Ya existe una invitación pendiente para este correo.");
-        return;
-      }
-      // Create invitation document — user must accept, no direct add
-      const { v4: uuidv4 } = await import("uuid");
-      const token = uuidv4();
-      const expiresAt = new Date(
-        Date.now() + 7 * 24 * 60 * 60 * 1000,
-      ).toISOString();
-      const invRef = doc(collection(db, "invitations"));
-      await setDoc(invRef, {
-        token,
-        type: "team",
-        targetId: teamId,
-        teamId,
-        invitedBy: user.id,
-        inviterName: user.name,
-        invitedEmail: email,
-        defaultRole: inviteRole,
-        status: "pending",
-        createdAt: new Date().toISOString(),
-        expiresAt,
-      });
-
-      // If user exists, send in-app notification
-      if (foundUser) {
-        const roleLabel =
-          inviteRole === "admin"
-            ? "Administrador"
-            : inviteRole === "viewer"
-              ? "Solo lectura"
-              : "Técnico";
-        await createNotification({
-          userId: foundUser.id,
-          type: "team_invitation",
-          title: `${user.name} te invita al equipo ${team.name}`,
-          body: `Unirte como ${roleLabel}`,
-          read: false,
-          status: "pending",
-          data: {
-            teamId,
-            teamName: team.name,
-            inviterName: user.name,
-            role: inviteRole,
-            token,
-          },
-        });
-      }
-
-      setInviteSuccess(true);
-      setInviteEmail("");
-      setTimeout(() => {
-        setInviteSuccess(false);
-        setShowInviteModal(false);
-      }, 1500);
-    } catch (e) {
-      console.error("[handleInvite]", e);
-      setInviteError(
-        describeError(
-          e,
-          "No se pudo enviar la invitación. Inténtalo nuevamente en unos segundos.",
-        ),
-      );
-    } finally {
-      setInviteLoading(false);
-    }
-  };
-
   const handleDeleteTeam = async () => {
     if (!team || userRole !== "owner") return;
     setDeleteLoading(true);
@@ -560,14 +415,6 @@ export default function TeamDetailPage() {
       throw new Error(message);
     }
   };
-
-  // ── Ranking data: real, unbiased ─────────────────────────────────────────
-  const rankingData = memberProfiles
-    .map((m) => {
-      const score = m.completedTasks * 3 + m.totalTasks;
-      return { ...m, score };
-    })
-    .sort((a, b) => b.score - a.score);
 
   return (
     <>
@@ -786,7 +633,7 @@ export default function TeamDetailPage() {
                     Ver ranking →
                   </button>
                 </div>
-                {loadingProfiles ? (
+                {loadingProfiles || teamTasksLoading ? (
                   <div className="space-y-3">
                     {[1, 2, 3].map((i) => (
                       <div
@@ -796,8 +643,8 @@ export default function TeamDetailPage() {
                     ))}
                   </div>
                 ) : (
-                  rankingData.slice(0, 3).map((m, idx) => (
-                    <div key={m.id} className="flex items-center gap-3 py-2">
+                  highlights.slice(0, 3).map((m, idx) => (
+                    <div key={m.userId} className="flex items-center gap-3 py-2">
                       <span className="text-base w-6 text-center">
                         {["🥇", "🥈", "🥉"][idx]}
                       </span>
@@ -807,18 +654,18 @@ export default function TeamDetailPage() {
                           {m.name}
                         </p>
                         <p className="text-[11px] text-[var(--text-tertiary)]">
-                          {m.completedTasks} {m.completedTasks === 1 ? "tarea completada" : "tareas completadas"}
+                          {m.completed} {m.completed === 1 ? "tarea completada" : "tareas completadas"}
                         </p>
                       </div>
                       <span className="text-xs font-bold text-[var(--text-secondary)] tabular-nums">
-                        {m.score}pts
+                        {m.completionRate}%
                       </span>
                     </div>
                   ))
                 )}
-                {rankingData.length === 0 && (
+                {!loadingProfiles && !teamTasksLoading && highlights.length === 0 && (
                   <p className="text-sm text-[var(--text-tertiary)] text-center py-4">
-                    Sin datos aún
+                    Sin tareas completadas en los últimos 30 días
                   </p>
                 )}
               </div>
@@ -827,22 +674,22 @@ export default function TeamDetailPage() {
               <div className="p-5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)]">
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex items-center gap-2">
-                    <Activity size={16} className="text-indigo-500" />
+                    <History size={16} className="text-indigo-500" />
                     <h3 className="font-semibold text-[var(--text-primary)]">
-                      Actividad reciente
+                      Historial reciente
                     </h3>
                   </div>
-                  <button
-                    onClick={() => setActiveTab("activity")}
+                  <Link
+                    href={`/history?team=${teamId}`}
                     className="text-xs hover:underline"
                     style={{ color: "var(--text-link)" }}
                   >
-                    Ver todo →
-                  </button>
+                    Ver historial empresarial →
+                  </Link>
                 </div>
                 {activityLog.length === 0 ? (
                   <p className="text-sm text-[var(--text-tertiary)] text-center py-4">
-                    Sin actividad registrada
+                    Sin movimientos registrados
                   </p>
                 ) : (
                   <div className="space-y-3">
@@ -1099,26 +946,31 @@ export default function TeamDetailPage() {
                     {canManageMember(member.id, member.role) && (
                       <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
                         {userRole === "owner" && member.id !== team.owner && (
-                          <select
-                            value={member.role}
-                            onChange={(e) =>
-                              handleRoleChange(
-                                member.id,
-                                e.target.value as "owner" | "admin" | "member" | "viewer",
-                              )
-                            }
+                          <Dropdown
+                            size="sm"
+                            ariaLabel={`Rol de ${member.name}`}
+                            value={member.role as "admin" | "member" | "viewer"}
+                            onChange={(role) => handleRoleChange(member.id, role)}
                             disabled={actionLoading === member.id}
-                            className="text-xs px-2 py-1 rounded-lg cursor-pointer outline-none"
-                            style={{
-                              border: "1px solid var(--border-input)",
-                              backgroundColor: "var(--bg-input)",
-                              color: "var(--text-secondary)",
-                            }}
-                          >
-                            <option value="admin">Administrador</option>
-                            <option value="member">Técnico</option>
-                            <option value="viewer">Solo lectura</option>
-                          </select>
+                            menuMinWidth={240}
+                            options={[
+                              {
+                                value: "admin",
+                                label: "Administrador",
+                                description: "Gestiona listas, miembros e invitaciones",
+                              },
+                              {
+                                value: "member",
+                                label: "Técnico",
+                                description: "Crea, edita y completa tareas",
+                              },
+                              {
+                                value: "viewer",
+                                label: "Solo lectura",
+                                description: "Solo consulta el equipo",
+                              },
+                            ]}
+                          />
                         )}
                         <button
                           onClick={() =>
@@ -1180,194 +1032,14 @@ export default function TeamDetailPage() {
           </motion.div>
         )}
 
-        {/* ══ TAB: ACTIVIDAD ═══════════════════════════════════════════════════ */}
-        {activeTab === "activity" && (
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="space-y-1"
-          >
-            {activityLog.length === 0 ? (
-              <div className="text-center py-16">
-                <Activity
-                  size={32}
-                  className="text-[var(--text-tertiary)] mx-auto mb-3"
-                />
-                <p className="font-medium text-[var(--text-secondary)]">
-                  Sin actividad registrada
-                </p>
-                <p className="text-sm text-[var(--text-tertiary)] mt-1">
-                  La actividad del equipo aparecerá aquí en tiempo real.
-                </p>
-              </div>
-            ) : (
-              <div className="relative">
-                <div className="absolute left-5 top-0 bottom-0 w-px bg-[var(--bg-secondary)]" />
-                <div className="space-y-0">
-                  {activityLog.map((entry, i) => (
-                    <motion.div
-                      key={entry.id}
-                      initial={{ opacity: 0, x: -8 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ delay: i * 0.03 }}
-                      className="flex items-start gap-4 pl-11 pr-4 py-3.5 relative rounded-xl transition-colors"
-                      style={{ cursor: "default" }}
-                      onMouseEnter={(e) => {
-                        (e.currentTarget as HTMLElement).style.backgroundColor =
-                          "var(--bg-hover)";
-                      }}
-                      onMouseLeave={(e) => {
-                        (e.currentTarget as HTMLElement).style.backgroundColor =
-                          "transparent";
-                      }}
-                    >
-                      <div
-                        className="absolute left-3.5 top-4 w-3 h-3 rounded-full border-2 flex-shrink-0"
-                        style={{
-                          backgroundColor: "var(--text-tertiary)",
-                          borderColor: "var(--bg-card)",
-                        }}
-                      />
-                      {entry.userPhotoURL ? (
-                        <img
-                          src={entry.userPhotoURL}
-                          alt={entry.userName}
-                          className="w-8 h-8 rounded-full object-cover flex-shrink-0"
-                        />
-                      ) : (
-                        <div
-                          className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-xs font-bold flex-shrink-0"
-                          style={{ color: "var(--text-on-accent)" }}
-                        >
-                          {entry.userName.charAt(0).toUpperCase()}
-                        </div>
-                      )}
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm text-[var(--text-secondary)]">
-                          <span className="font-semibold text-[var(--text-primary)]">
-                            {entry.userName}
-                          </span>{" "}
-                          {entry.detail}
-                        </p>
-                        <p className="text-[11px] text-[var(--text-tertiary)] mt-0.5">
-                          {new Date(entry.timestamp).toLocaleString("es-ES", {
-                            weekday: "short",
-                            day: "numeric",
-                            month: "short",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </p>
-                      </div>
-                    </motion.div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </motion.div>
-        )}
-
         {/* ══ TAB: RANKING ═════════════════════════════════════════════════════ */}
         {activeTab === "ranking" && (
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="space-y-3"
-          >
-            <div className="flex items-center gap-2 mb-2">
-              <Zap size={14} className="text-amber-500" />
-              <p className="text-xs text-[var(--text-secondary)]">
-                Puntuación = tareas completadas × 3 + total creadas. Datos en
-                tiempo real.
-              </p>
-            </div>
-            {loadingProfiles ? (
-              <div className="space-y-3">
-                {activeMembers.map((_, i) => (
-                  <div
-                    key={i}
-                    className="h-20 bg-[var(--bg-secondary)] rounded-xl animate-pulse"
-                  />
-                ))}
-              </div>
-            ) : rankingData.length === 0 ? (
-              <div className="text-center py-12">
-                <Trophy
-                  size={32}
-                  className="text-[var(--text-tertiary)] mx-auto mb-3"
-                />
-                <p className="text-[var(--text-secondary)]">
-                  Sin datos de ranking aún
-                </p>
-              </div>
-            ) : (
-              rankingData.map((member, idx) => {
-                const maxScore = rankingData[0]?.score || 1;
-                const pct = maxScore > 0 ? (member.score / maxScore) * 100 : 0;
-                return (
-                  <motion.div
-                    key={member.id}
-                    initial={{ opacity: 0, x: -12 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: idx * 0.05 }}
-                    className={cn(
-                      "flex items-center gap-4 p-4 rounded-xl border bg-[var(--bg-card)] transition-all",
-                      idx === 0
-                        ? "border-blue-500/40"
-                        : "border-[var(--border-color)]",
-                    )}
-                  >
-                    <div className="w-8 text-center flex-shrink-0">
-                      <span
-                        className={cn(
-                          "text-sm font-bold",
-                          idx === 0
-                            ? "text-blue-600"
-                            : "text-[var(--text-tertiary)]",
-                        )}
-                      >
-                        {idx + 1}
-                      </span>
-                    </div>
-                    <Avatar
-                      name={member.name}
-                      photoURL={member.photoURL}
-                      size="md"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <p className="font-semibold text-[var(--text-primary)] truncate">
-                        {member.name}
-                      </p>
-                      <div className="h-1.5 w-full bg-[var(--bg-secondary)] rounded-full overflow-hidden">
-                        <motion.div
-                          initial={{ width: 0 }}
-                          animate={{ width: `${pct}%` }}
-                          transition={{
-                            duration: 0.8,
-                            ease: "easeOut",
-                            delay: idx * 0.05,
-                          }}
-                          className="h-full rounded-full bg-blue-600"
-                        />
-                      </div>
-                      <div className="flex items-center gap-3 mt-1 text-xs text-[var(--text-tertiary)]">
-                        <span>{member.completedTasks} completadas</span>
-                        <span>·</span>
-                        <span>{member.totalTasks} total</span>
-                      </div>
-                    </div>
-                    <div className="text-right flex-shrink-0">
-                      <p className="text-lg font-bold text-[var(--text-primary)] tabular-nums">
-                        {member.score}
-                      </p>
-                      <p className="text-[10px] text-[var(--text-tertiary)]">
-                        puntos
-                      </p>
-                    </div>
-                  </motion.div>
-                );
-              })
-            )}
+          <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
+            <TeamRanking
+              teams={[team]}
+              fixedTeamId={teamId}
+              currentUserId={user.id}
+            />
           </motion.div>
         )}
 
@@ -1392,16 +1064,6 @@ export default function TeamDetailPage() {
                 onReportClick={(report) => setReportDetailId(report.id)}
               />
             )}
-          </motion.div>
-        )}
-
-        {/* ══ TAB: FORMULARIOS ═════════════════════════════════════════════════ */}
-        {activeTab === "forms" && (
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-          >
-            <FormList teamId={teamId} isOwnerOrAdmin={isOwnerOrAdmin} />
           </motion.div>
         )}
 
@@ -1497,7 +1159,7 @@ export default function TeamDetailPage() {
               )}
             </div>
 
-            {/* Invite link */}
+            {/* Invite links */}
             {isOwnerOrAdmin && (
               <div
                 className="p-5 rounded-2xl border"
@@ -1507,46 +1169,27 @@ export default function TeamDetailPage() {
                 }}
               >
                 <h3
-                  className="text-sm font-semibold mb-3 flex items-center gap-2"
+                  className="text-sm font-semibold mb-1.5 flex items-center gap-2"
                   style={{ color: "var(--text-primary)" }}
                 >
-                  <Mail size={15} style={{ color: "var(--text-secondary)" }} />{" "}
-                  Invitar miembros
+                  <Link2 size={15} style={{ color: "var(--text-secondary)" }} />{" "}
+                  Invitaciones por enlace
                 </h3>
-                <button
-                  onClick={handleCopyInviteLink}
-                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm w-full transition-all"
-                  style={{
-                    backgroundColor: copiedLink
-                      ? "var(--bg-success)"
-                      : "var(--bg-secondary)",
-                    borderColor: copiedLink
-                      ? "var(--text-success)"
-                      : "var(--border-color)",
-                    color: copiedLink
-                      ? "var(--text-success)"
-                      : "var(--text-primary)",
-                    borderWidth: "1px",
-                    borderStyle: "solid",
-                  }}
-                >
-                  <Copy
-                    size={14}
-                    style={{
-                      color: copiedLink ? "#10b981" : "var(--text-secondary)",
-                    }}
-                  />
-                  {copiedLink
-                    ? "¡Enlace copiado!"
-                    : "Copiar enlace de invitación"}
-                </button>
                 <p
-                  className="text-xs mt-2"
+                  className="text-xs mb-3"
                   style={{ color: "var(--text-secondary)" }}
                 >
-                  Comparte este enlace para que nuevos miembros puedan unirse al
-                  equipo.
+                  Genera enlaces de un solo uso, compártelos y revoca los que ya
+                  no necesites.
                 </p>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<Link2 size={14} />}
+                  onClick={() => setShowInviteModal(true)}
+                >
+                  Gestionar enlaces
+                </Button>
               </div>
             )}
 
@@ -1649,130 +1292,15 @@ export default function TeamDetailPage() {
         )}
       </div>
 
-      {/* ── Invite Modal ─────────────────────────────────────────────────────── */}
-      <Modal
+      {/* ── Invite links modal ─────────────────────────────────────────────── */}
+      <TeamInviteModal
         isOpen={showInviteModal}
-        onClose={() => {
-          if (!inviteLoading) {
-            setShowInviteModal(false);
-            setInviteEmail("");
-            setInviteError(null);
-            setInviteSuccess(false);
-          }
-        }}
-        title="Agregar miembro"
-        description="El usuario debe tener una cuenta en Tasklyn"
-        size="sm"
-      >
-        <form onSubmit={handleInvite} className="p-6 space-y-4">
-          {inviteSuccess ? (
-            <div className="text-center py-6">
-              <div className="w-12 h-12 rounded-full bg-emerald-500/15 flex items-center justify-center mx-auto mb-3">
-                <Check size={22} className="text-emerald-500" />
-              </div>
-              <p
-                className="font-semibold"
-                style={{ color: "var(--text-primary)" }}
-              >
-                ¡Miembro agregado!
-              </p>
-              <p
-                className="text-sm mt-1"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                El usuario ya puede acceder al equipo.
-              </p>
-            </div>
-          ) : (
-            <>
-              <div className="space-y-1.5">
-                <label
-                  className="text-sm font-medium block"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  Correo electrónico
-                </label>
-                <input
-                  type="email"
-                  value={inviteEmail}
-                  onChange={(e) => {
-                    setInviteEmail(e.target.value);
-                    setInviteError(null);
-                  }}
-                  placeholder="correo@empresa.com"
-                  className="w-full px-4 py-2.5 rounded-xl text-sm outline-none focus:ring-2 focus:ring-blue-500 transition-all"
-                  style={{
-                    backgroundColor: "var(--bg-input)",
-                    border: "1px solid var(--border-input)",
-                    color: "var(--text-primary)",
-                  }}
-                  autoFocus
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label
-                  className="text-sm font-medium block"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  Rol
-                </label>
-                <select
-                  value={inviteRole}
-                  onChange={(e) =>
-                    setInviteRole(e.target.value as "admin" | "member" | "viewer")
-                  }
-                  className="w-full px-4 py-2.5 rounded-xl text-sm outline-none focus:ring-2 focus:ring-blue-500 transition-all"
-                  style={{
-                    backgroundColor: "var(--bg-input)",
-                    border: "1px solid var(--border-input)",
-                    color: "var(--text-primary)",
-                  }}
-                >
-                  <option value="member">Técnico</option>
-                  <option value="admin">Administrador</option>
-                  <option value="viewer">Solo lectura</option>
-                </select>
-              </div>
-              {inviteError && (
-                <div
-                  className="flex items-start gap-2.5 p-3 rounded-xl text-sm"
-                  style={{
-                    backgroundColor: "var(--bg-error)",
-                    color: "var(--text-error)",
-                  }}
-                >
-                  <AlertTriangle size={15} className="mt-0.5 flex-shrink-0" />
-                  <span>{inviteError}</span>
-                </div>
-              )}
-              <div className="flex gap-3 pt-1">
-                <Button
-                  variant="ghost"
-                  type="button"
-                  onClick={() => {
-                    setShowInviteModal(false);
-                    setInviteEmail("");
-                    setInviteError(null);
-                  }}
-                  className="flex-1"
-                  disabled={inviteLoading}
-                >
-                  Cancelar
-                </Button>
-                <Button
-                  type="submit"
-                  className="flex-1"
-                  icon={<Mail size={14} />}
-                  isLoading={inviteLoading}
-                  disabled={inviteLoading || !inviteEmail.trim()}
-                >
-                  Agregar
-                </Button>
-              </div>
-            </>
-          )}
-        </form>
-      </Modal>
+        onClose={() => setShowInviteModal(false)}
+        team={team}
+        currentUser={{ id: user.id, name: user.name, plan: user.plan }}
+        userRole={userRole}
+        memberCount={activeMembers.length}
+      />
 
       {/* Create List Modal — pre-selects this team */}
       <CreateListModal

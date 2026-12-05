@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import React, { useState } from "react";
 import Modal from "@/components/ui/Modal";
 import Button from "@/components/ui/Button";
@@ -34,9 +35,15 @@ export default function CreateListModal({
     defaultTeamId || "",
   );
 
-  const { user } = useAuthStore();
-  const { createList, getUserLists } = useListStore();
-  const { teams } = useTeamStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
+  const { createList, getUserLists } = useListStore(
+    useShallow((s) => ({ createList: s.createList, getUserLists: s.getUserLists })),
+  );
+  const { teams } = useTeamStore(
+    useShallow((s) => ({ teams: s.teams })),
+  );
   const limits = usePlanLimits();
 
   const userLists = user ? getUserLists(user.id) : [];

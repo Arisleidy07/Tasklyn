@@ -183,8 +183,31 @@ export const useListStore = create<ListState>((set, get) => ({
 
     set({ isLoading: true });
 
-    const unsubscribe = subscribeToUserLists(userId, (lists) => {
-      set({ lists, isLoading: false });
+    const unsubscribe = subscribeToUserLists(userId, (incoming) => {
+      // Structural sharing: keep the previous object for lists whose data did
+      // not change, so components keyed on them don't re-render on every
+      // snapshot (metadata/cache → server confirmations fire several times).
+      const prev = get().lists;
+      const prevById = new Map(prev.map((l) => [l.id, l]));
+      const prevJson = new Map<string, string>();
+      let changed = incoming.length !== prev.length;
+      const lists = incoming.map((list, i) => {
+        const old = prevById.get(list.id);
+        if (old) {
+          let oldJson = prevJson.get(list.id);
+          if (oldJson === undefined) {
+            oldJson = JSON.stringify(old);
+            prevJson.set(list.id, oldJson);
+          }
+          if (oldJson === JSON.stringify(list)) {
+            if (prev[i] !== old) changed = true;
+            return old;
+          }
+        }
+        changed = true;
+        return list;
+      });
+      if (changed || get().isLoading) set({ lists, isLoading: false });
     });
 
     set({ unsubscribe });

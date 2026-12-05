@@ -61,6 +61,7 @@ export type TeamActivityAction =
   | "task_updated"
   | "task_deleted"
   | "task_assigned"
+  | "task_archived"
   | "task_restored"
   | "comment_added"
   | "list_created"
@@ -364,13 +365,21 @@ export interface Invitation {
   invitedBy: string;
   invitedEmail?: string;
   defaultRole: string; // TeamRole for teams, MemberRole for lists
-  status: "pending" | "accepted" | "declined" | "expired";
+  status: "pending" | "accepted" | "declined" | "expired" | "revoked";
+  /** "link": shareable link (team invitations). */
+  mode?: "link" | "email";
   createdAt: string;
   expiresAt: string;
+  /** Same instant as expiresAt, as epoch ms, so security rules can check it. */
+  expiresAtMs?: number;
+  targetPhotoURL?: string;
+  targetColor?: string;
   acceptedAt?: string;
   acceptedBy?: string;
   declinedAt?: string;
   declinedBy?: string;
+  revokedAt?: string;
+  revokedBy?: string;
 }
 
 // ---- Plan Features ----
@@ -537,142 +546,3 @@ export interface TechnicianReport {
   submissionStatus?: "uploading" | "complete";
 }
 
-// ---- Forms ----
-export type QuestionType =
-  | "short_text"
-  | "paragraph"
-  | "multiple_choice"
-  | "checkbox"
-  | "dropdown"
-  | "date"
-  | "time"
-  | "number"
-  | "phone"
-  | "email"
-  | "file_upload"
-  | "image_upload"
-  | "video_upload"
-  | "linear_scale"
-  | "rating"
-  | "information"
-  | "header"
-  | "location"
-  | "confirmation";
-
-export type FormStatus = "draft" | "published" | "paused" | "archived";
-
-export type FormRole = "owner" | "editor" | "participant" | "viewer";
-
-export interface QuestionOption {
-  id: string;
-  label: string;
-  order: number;
-}
-
-export interface QuestionValidation {
-  required: boolean;
-  min?: number;
-  max?: number;
-  pattern?: string;
-  customMessage?: string;
-}
-
-export interface Question {
-  id: string;
-  type: QuestionType;
-  title: string;
-  description?: string;
-  order: number;
-  isRequired: boolean;
-  validation?: QuestionValidation;
-  options?: QuestionOption[];
-  allowOther?: boolean;
-  otherLabel?: string;
-  maxFiles?: number;
-  acceptedFileTypes?: string[];
-  min?: number;
-  max?: number;
-  step?: number;
-  formula?: string; // For calculated fields
-  conditions?: QuestionCondition[];
-  sectionId?: string; // For grouping questions
-}
-
-export interface QuestionCondition {
-  questionId: string;
-  operator:
-    | "equals"
-    | "not_equals"
-    | "contains"
-    | "not_contains"
-    | "greater_than"
-    | "less_than";
-  value: string | number | boolean;
-}
-
-export interface FormSection {
-  id: string;
-  title: string;
-  description?: string;
-  order: number;
-}
-
-export interface Form {
-  id: string;
-  teamId: string;
-  title: string;
-  description?: string;
-  headerImage?: string;
-  headerImageStoragePath?: string;
-  status: FormStatus;
-  createdBy: string;
-  createdByName: string;
-  createdAt: string;
-  updatedAt: string;
-  publishedAt?: string;
-  questions: Question[];
-  sections?: FormSection[];
-  settings: {
-    allowResponses: boolean;
-    requireLogin: boolean;
-    collectEmail: boolean;
-    showProgressBar: boolean;
-    shuffleQuestions: boolean;
-    limitResponses?: number;
-  };
-  responseCount: number;
-}
-
-export interface FormParticipant {
-  userId: string;
-  userName: string;
-  role: FormRole;
-  addedAt: string;
-  addedBy: string;
-}
-
-export interface FormResponse {
-  id: string;
-  formId: string;
-  formVersion: number; // Track form version at time of response
-  formTitle: string; // Historical title
-  respondentId: string;
-  respondentName: string;
-  respondentEmail?: string;
-  submittedAt: string;
-  status: "draft" | "submitted";
-  answers: Record<string, unknown>; // questionId -> answer
-  files: ResponseFile[];
-  completedPercentage?: number; // For progress tracking
-}
-
-export interface ResponseFile {
-  id: string;
-  questionId: string;
-  fileName: string;
-  fileType: string;
-  fileSize: number;
-  url: string;
-  storagePath: string;
-  uploadedAt: string;
-}

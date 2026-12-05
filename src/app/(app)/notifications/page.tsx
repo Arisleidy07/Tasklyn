@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/authStore";
@@ -147,7 +148,9 @@ function timeAgo(dateStr: string): string {
 
 export default function NotificationsPage() {
   const router = useRouter();
-  const { user } = useAuthStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
   const {
     notifications,
     unreadCount,
@@ -157,9 +160,12 @@ export default function NotificationsPage() {
     archive,
     unarchive,
     setStatus,
-  } = useNotificationStore();
-  const { getInvitation, acceptInvitation, rejectInvitation } =
-    useInvitationStore();
+  } = useNotificationStore(
+    useShallow((s) => ({ notifications: s.notifications, unreadCount: s.unreadCount, markRead: s.markRead, markAllRead: s.markAllRead, remove: s.remove, archive: s.archive, unarchive: s.unarchive, setStatus: s.setStatus })),
+  );
+  const { getInvitation, acceptInvitation, rejectInvitation } = useInvitationStore(
+    useShallow((s) => ({ getInvitation: s.getInvitation, acceptInvitation: s.acceptInvitation, rejectInvitation: s.rejectInvitation })),
+  );
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [isMarkingAll, setIsMarkingAll] = useState(false);
   const [activeFilter, setActiveFilter] = useState<

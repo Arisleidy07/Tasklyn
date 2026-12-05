@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAuthStore } from "@/stores/authStore";
@@ -50,7 +51,9 @@ function ClientForm({ initial, onClose, onSave, title }: ClientFormProps) {
   const [tagInput, setTagInput] = useState("");
   const [tags, setTags] = useState<string[]>(initial?.tags || []);
   const [saving, setSaving] = useState(false);
-  const { user } = useAuthStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
 
   const addTag = () => {
     const t = tagInput.trim().replace(/^#/, "");
@@ -290,7 +293,9 @@ function ClientForm({ initial, onClose, onSave, title }: ClientFormProps) {
 
 // ---- Main Page ----
 export default function ClientsPage() {
-  const { user } = useAuthStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");

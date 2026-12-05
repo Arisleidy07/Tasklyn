@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import React, { useState, useEffect, useMemo } from "react";
 import { motion } from "framer-motion";
 import { useAuthStore } from "@/stores/authStore";
@@ -29,7 +30,9 @@ import { useRouter } from "next/navigation";
 export default function CalendarPage() {
   const user = useAuthStore((s) => s.user);
   const tasks = useTaskStore((s) => s.tasks);
-  const { currentTeam } = useTeamStore();
+  const { currentTeam } = useTeamStore(
+    useShallow((s) => ({ currentTeam: s.currentTeam })),
+  );
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [view, setView] = useState<"month" | "week" | "day">("month");
   const [selectedFilter, setSelectedFilter] = useState<
@@ -38,7 +41,9 @@ export default function CalendarPage() {
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const router = useRouter();
-  const { lists } = useListStore();
+  const { lists } = useListStore(
+    useShallow((s) => ({ lists: s.lists })),
+  );
 
   // Get tasks with due dates
   const tasksWithDates = useMemo(

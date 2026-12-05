@@ -3,6 +3,7 @@
 // Check and enforce plan limits throughout the app
 // ============================================
 
+import { useShallow } from "zustand/react/shallow";
 import { useMemo } from "react";
 import { useAuthStore } from "@/stores/authStore";
 import { PLAN_FEATURES, type Plan } from "@/types";
@@ -15,7 +16,9 @@ interface LimitCheck {
 }
 
 export function usePlanLimits() {
-  const { user } = useAuthStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
   const plan = (user?.plan || "free") as Plan;
   const features = PLAN_FEATURES[plan] || PLAN_FEATURES["free"];
 
@@ -111,7 +114,9 @@ export function usePlanLimits() {
 
 // Hook to check if user needs upgrade
 export function useNeedsUpgrade() {
-  const { user } = useAuthStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
   const plan = (user?.plan || "free") as Plan;
 
   return {

@@ -11,6 +11,8 @@ import {
   declineInvitation,
   getTeam,
 } from "@/lib/firestore";
+import { notifyUser } from "@/lib/notify";
+import TeamImage from "@/components/ui/TeamImage";
 import type { Invitation, Team } from "@/types";
 import Logo from "@/components/shared/Logo";
 import Button from "@/components/ui/Button";
@@ -28,6 +30,9 @@ type Status =
   | "loading"
   | "invalid"
   | "expired"
+  | "revoked"
+  | "used"
+  | "wrong-account"
   | "already-member"
   | "not-logged-in"
   | "ready"
@@ -50,55 +55,72 @@ export default function TeamInvitePage() {
   const [error, setError] = useState<string>("");
 
   useEffect(() => {
+    let cancelled = false;
     const load = async () => {
       if (!isAuthReady) return;
 
       const inv = await getTeamInvitationByToken(token);
+      if (cancelled) return;
       if (!inv) {
         setStatus("invalid");
         return;
       }
+      setInvitation(inv);
 
       const teamId = inv.teamId ?? inv.targetId;
-      const teamData = teamId ? await getTeam(teamId) : null;
-      setInvitation(inv);
+      // Only members can read the team document; for everyone else the
+      // invitation itself carries the team's name and picture.
+      const teamData = teamId ? await getTeam(teamId).catch(() => null) : null;
+      if (cancelled) return;
       setTeam(teamData);
 
-      // Membership is checked against the team document itself (not the
-      // local store, which may not be loaded yet on this public page).
       const alreadyInTeam =
         !!user &&
-        !!teamData &&
-        (teamData.owner === user.id ||
-          teamData.members?.some((m) => m.userId === user.id) ||
-          (teamData as Team & { memberIds?: string[] }).memberIds?.includes(
-            user.id,
-          ) ||
-          (teamId ? isTeamMember(teamId, user.id) : false));
+        ((!!teamData &&
+          (teamData.owner === user.id ||
+            teamData.members?.some((m) => m.userId === user.id) ||
+            teamData.memberIds?.includes(user.id))) ||
+          (teamId ? isTeamMember(teamId, user.id) : false) ||
+          (inv.status === "accepted" && inv.acceptedBy === user.id));
 
       if (isAuthenticated && alreadyInTeam) {
         setStatus("already-member");
         return;
       }
-
-      if (
-        inv.status !== "pending" ||
-        !teamData ||
-        new Date(inv.expiresAt) < new Date()
-      ) {
+      if (inv.status === "revoked") {
+        setStatus("revoked");
+        return;
+      }
+      if (inv.status === "accepted" || inv.status === "declined") {
+        setStatus("used");
+        return;
+      }
+      const expiresMs = inv.expiresAtMs ?? new Date(inv.expiresAt).getTime();
+      if (inv.status !== "pending" || expiresMs <= Date.now()) {
         setStatus("expired");
         return;
       }
-
       if (!isAuthenticated) {
         setStatus("not-logged-in");
         return;
       }
-
+      if (
+        inv.invitedEmail &&
+        user?.email?.toLowerCase() !== inv.invitedEmail.toLowerCase()
+      ) {
+        setStatus("wrong-account");
+        return;
+      }
       setStatus("ready");
     };
 
-    load();
+    load().catch((err) => {
+      console.error("[TeamInvitePage] load error:", err);
+      if (!cancelled) setStatus("invalid");
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [token, isAuthReady, isAuthenticated, user, isTeamMember]);
 
   const handleLogin = async () => {
@@ -118,11 +140,23 @@ export default function TeamInvitePage() {
     if (!invitation || !user) return;
     setStatus("accepting");
     try {
-      await acceptTeamInvitation(invitation, user.id);
-      await refreshTeams(user.id);
-      setStatus("success");
+      const { teamId, alreadyMember } = await acceptTeamInvitation(
+        invitation,
+        user.id,
+      );
+      await refreshTeams(user.id).catch(() => {});
+      if (!alreadyMember && invitation.invitedBy !== user.id) {
+        void notifyUser({
+          userId: invitation.invitedBy,
+          type: "member_joined",
+          title: `${user.name} se unió a ${teamName}`,
+          body: "Aceptó tu enlace de invitación al equipo",
+          data: { teamId },
+        });
+      }
+      setStatus(alreadyMember ? "already-member" : "success");
       setTimeout(() => {
-        router.push(`/teams/${invitation.teamId ?? invitation.targetId}`);
+        router.push(`/teams/${teamId}`);
       }, 1500);
     } catch (err) {
       console.error("[TeamInvitePage] Accept error:", err);
@@ -133,9 +167,13 @@ export default function TeamInvitePage() {
           ? "No tienes permiso para unirte a este equipo con esta invitación."
           : msg.includes("expired")
             ? "La invitación ha expirado."
-            : msg.includes("processed")
-              ? "Esta invitación ya fue utilizada."
-              : "Error al unirse al equipo. Por favor, inténtalo de nuevo.",
+            : msg.includes("revoked")
+              ? "Este enlace fue revocado por el equipo."
+              : msg.includes("processed")
+                ? "Esta invitación ya fue utilizada."
+                : msg.includes("another account")
+                  ? "Esta invitación pertenece a otra cuenta."
+                  : "Error al unirse al equipo. Por favor, inténtalo de nuevo.",
       );
       setStatus("ready");
     }
@@ -147,6 +185,15 @@ export default function TeamInvitePage() {
     setError("");
     try {
       await declineInvitation(invitation, user.id);
+      if (invitation.invitedBy !== user.id) {
+        void notifyUser({
+          userId: invitation.invitedBy,
+          type: "invitation",
+          title: `${user.name} rechazó la invitación`,
+          body: `Al equipo ${teamName}`,
+          data: { teamId: invitation.teamId ?? invitation.targetId },
+        });
+      }
       setStatus("rejected");
     } catch {
       setError("No se pudo rechazar la invitación. Inténtalo de nuevo.");
@@ -155,7 +202,26 @@ export default function TeamInvitePage() {
   };
 
   const roleLabel =
-    invitation?.defaultRole === "admin" ? "Administrador" : "Miembro";
+    invitation?.defaultRole === "admin"
+      ? "Administrador"
+      : invitation?.defaultRole === "viewer"
+        ? "Solo lectura"
+        : "Técnico";
+  const teamName = team?.name ?? invitation?.targetName ?? "el equipo";
+  const teamId = invitation?.teamId ?? invitation?.targetId ?? "";
+  const teamBadge = invitation ? (
+    <div className="flex justify-center mb-4">
+      <TeamImage
+        teamId={teamId}
+        name={teamName}
+        photoURL={team?.photoURL ?? invitation.targetPhotoURL}
+        color={team?.color ?? invitation.targetColor}
+        size="lg"
+      />
+    </div>
+  ) : (
+    <Users size={48} className="mx-auto text-blue-600 mb-4" />
+  );
 
   return (
     <div className="min-h-screen bg-white flex flex-col">
@@ -216,6 +282,31 @@ export default function TeamInvitePage() {
               </div>
             )}
 
+            {(status === "revoked" ||
+              status === "used" ||
+              status === "wrong-account") && (
+              <div className="text-center py-8">
+                <AlertCircle size={48} className="mx-auto text-slate-600 mb-4" />
+                <h2 className="text-xl font-bold text-slate-900 mb-2">
+                  {status === "revoked"
+                    ? "Enlace revocado"
+                    : status === "used"
+                      ? "Enlace ya utilizado"
+                      : "Invitación para otra cuenta"}
+                </h2>
+                <p className="text-slate-600 mb-6">
+                  {status === "revoked"
+                    ? "El equipo desactivó este enlace de invitación."
+                    : status === "used"
+                      ? "Cada enlace sirve para una sola persona. Pide un enlace nuevo al administrador del equipo."
+                      : "Inicia sesión con la cuenta a la que se envió la invitación."}
+                </p>
+                <Button onClick={() => router.push("/")} className="w-full">
+                  Ir al inicio
+                </Button>
+              </div>
+            )}
+
             {status === "already-member" && (
               <div className="text-center py-8">
                 <CheckCircle size={48} className="mx-auto text-blue-600 mb-4" />
@@ -225,15 +316,12 @@ export default function TeamInvitePage() {
                 <p className="text-slate-600 mb-6">
                   Ya formas parte de{" "}
                   <strong className="text-slate-800">
-                    {team?.name ?? "este equipo"}
+                    {teamName}
                   </strong>
                   .
                 </p>
                 <Button
-                  onClick={() =>
-                    invitation?.teamId &&
-                    router.push(`/teams/${invitation.teamId}`)
-                  }
+                  onClick={() => teamId && router.push(`/teams/${teamId}`)}
                   className="w-full"
                 >
                   Ir al equipo
@@ -243,7 +331,7 @@ export default function TeamInvitePage() {
 
             {status === "not-logged-in" && (
               <div className="text-center py-8">
-                <Users size={48} className="mx-auto text-blue-600 mb-4" />
+                {teamBadge}
                 <h2 className="text-xl font-bold text-slate-900 mb-2">
                   Has sido invitado
                 </h2>
@@ -252,7 +340,7 @@ export default function TeamInvitePage() {
                     {invitation?.inviterName || "Un miembro"}
                   </strong>{" "}
                   te invita al equipo{" "}
-                  <strong className="text-slate-800">{team?.name}</strong>
+                  <strong className="text-slate-800">{teamName}</strong>
                 </p>
                 <p className="text-sm text-slate-500 mb-6">
                   Inicia sesión con Google para aceptar esta invitación.
@@ -272,15 +360,18 @@ export default function TeamInvitePage() {
               status === "accepting" ||
               status === "rejecting") && (
               <div className="text-center py-8">
-                <Users size={48} className="mx-auto text-blue-600 mb-4" />
+                {teamBadge}
                 <h2 className="text-xl font-bold text-slate-900 mb-2">
                   Unirte a{" "}
                   <span className="text-blue-600">
-                    {team?.name ?? "este equipo"}
+                    {teamName}
                   </span>
                 </h2>
                 <p className="text-slate-600 mb-3">
-                  Has sido invitado a colaborar en este equipo.
+                  <strong className="text-slate-800">
+                    {invitation?.inviterName || "Un administrador"}
+                  </strong>{" "}
+                  te invita a colaborar en este equipo.
                 </p>
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 text-blue-700 text-sm mb-6">
                   <ShieldCheck size={14} className="text-blue-600" />
@@ -346,7 +437,7 @@ export default function TeamInvitePage() {
                 <p className="text-slate-600">
                   Te has unido a{" "}
                   <strong className="text-slate-800">
-                    {team?.name ?? "el equipo"}
+                    {teamName}
                   </strong>{" "}
                   correctamente.
                 </p>

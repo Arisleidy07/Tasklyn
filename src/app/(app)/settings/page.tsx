@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -140,10 +141,16 @@ function Switch({
 
 export default function SettingsPage() {
   const router = useRouter();
-  const { user, logout } = useAuthStore();
-  const { lists } = useListStore();
+  const { user, logout } = useAuthStore(
+    useShallow((s) => ({ user: s.user, logout: s.logout })),
+  );
+  const { lists } = useListStore(
+    useShallow((s) => ({ lists: s.lists })),
+  );
   const tasks = useTaskStore((s) => s.tasks);
-  const { theme, setTheme, sidebarCollapsed, setSidebarCollapsed } = useUIStore();
+  const { theme, setTheme, sidebarCollapsed, setSidebarCollapsed } = useUIStore(
+    useShallow((s) => ({ theme: s.theme, setTheme: s.setTheme, sidebarCollapsed: s.sidebarCollapsed, setSidebarCollapsed: s.setSidebarCollapsed })),
+  );
   const [active, setActive] = useState<SectionId>("cuenta");
   const [permission, setPermission] = useState<PermissionState>(() => readPermission());
   const [savedFlash, setSavedFlash] = useState<string | null>(null);

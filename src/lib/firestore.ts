@@ -15,13 +15,7 @@ export interface BackgroundImage {
   order?: number;
 }
 
-import type {
-  TechnicianReport,
-  Form,
-  Question,
-  FormResponse,
-  FormParticipant,
-} from "@/types";
+import type { TechnicianReport } from "@/types";
 
 import {
   collection,
@@ -280,8 +274,9 @@ export const deleteList = async (listId: string): Promise<void> => {
     collection(db, "invitations"),
     where("listId", "==", listId),
   );
-  const invitesSnap = await getDocs(invitesQuery);
-  invitesSnap.docs.forEach((doc) => batch.delete(doc.ref));
+  // Not fatal: invitations are only listable by whoever manages them.
+  const invitesSnap = await getDocs(invitesQuery).catch(() => null);
+  invitesSnap?.docs.forEach((doc) => batch.delete(doc.ref));
 
   // Delete the list
   batch.delete(doc(db, "lists", listId));
@@ -734,6 +729,104 @@ export const subscribeToListTasks = (
   );
 };
 
+
+// ---- Team-wide task feeds (ranking / analytics) ----
+// The user's own list subscription only covers lists they were added to;
+// team rankings must count every list of the team, shared with the viewer
+// or not. Both collections are readable by any signed-in user, so these
+// listeners only need the team ids.
+
+const chunkIds = (ids: string[], size = 30): string[][] => {
+  const unique = [...new Set(ids.filter(Boolean))].sort();
+  const chunks: string[][] = [];
+  for (let i = 0; i < unique.length; i += size) {
+    chunks.push(unique.slice(i, i + size));
+  }
+  return chunks;
+};
+
+/** Live map listId → teamId for every list belonging to the given teams. */
+export const subscribeToTeamListIds = (
+  teamIds: string[],
+  callback: (listTeam: Map<string, string>) => void,
+): Unsubscribe => {
+  const chunks = chunkIds(teamIds);
+  if (chunks.length === 0) {
+    callback(new Map());
+    return () => {};
+  }
+  const perChunk = new Map<number, Map<string, string>>();
+  const emit = () => {
+    const merged = new Map<string, string>();
+    perChunk.forEach((m) => m.forEach((teamId, listId) => merged.set(listId, teamId)));
+    callback(merged);
+  };
+  const unsubs = chunks.map((chunk, index) =>
+    onSnapshot(
+      query(listsCollection, where("teamId", "in", chunk)),
+      (snap) => {
+        const m = new Map<string, string>();
+        snap.docs.forEach((d) => {
+          const teamId = d.data().teamId;
+          if (typeof teamId === "string") m.set(d.id, teamId);
+        });
+        perChunk.set(index, m);
+        emit();
+      },
+      (error) => {
+        console.error("[subscribeToTeamListIds] Error:", error);
+        perChunk.set(index, new Map());
+        emit();
+      },
+    ),
+  );
+  return () => unsubs.forEach((u) => u());
+};
+
+/** Live tasks of the given lists (any size; batched in groups of 30). */
+export const subscribeToTasksForLists = (
+  listIds: string[],
+  callback: (tasks: Task[]) => void,
+): Unsubscribe => {
+  const chunks = chunkIds(listIds);
+  if (chunks.length === 0) {
+    callback([]);
+    return () => {};
+  }
+  const perChunk = new Map<number, Task[]>();
+  const emit = () => {
+    if (perChunk.size < chunks.length) return; // wait for first snapshots
+    callback([...perChunk.values()].flat());
+  };
+  const unsubs = chunks.map((chunk, index) =>
+    onSnapshot(
+      query(tasksCollection, where("listId", "in", chunk)),
+      (snap) => {
+        perChunk.set(
+          index,
+          snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              ...data,
+              id: d.id,
+              createdAt: toDate(data.createdAt),
+              completedAt: data.completedAt ? toDate(data.completedAt) : null,
+              history: [],
+            } as unknown as Task;
+          }),
+        );
+        emit();
+      },
+      (error) => {
+        console.error("[subscribeToTasksForLists] Error:", error);
+        perChunk.set(index, []);
+        emit();
+      },
+    ),
+  );
+  return () => unsubs.forEach((u) => u());
+};
+
 // ============================================
 // INVITATIONS
 // ============================================
@@ -743,9 +836,15 @@ export const invitationsCollection = collection(db, "invitations");
 export const createInvitation = async (
   invitation: Omit<Invitation, "id" | "createdAt">,
 ): Promise<string> => {
-  const inviteRef = doc(invitationsCollection);
+  // The token is the document id: invite pages read one doc by id, so the
+  // collection never has to be listable by people outside the list/team.
+  const inviteRef = invitation.token
+    ? doc(invitationsCollection, invitation.token)
+    : doc(invitationsCollection);
+  const expiresAtMs = new Date(invitation.expiresAt).getTime();
   await setDoc(inviteRef, {
     ...invitation,
+    ...(Number.isFinite(expiresAtMs) ? { expiresAtMs } : {}),
     createdAt: serverTimestamp(),
   });
   return inviteRef.id;
@@ -754,17 +853,28 @@ export const createInvitation = async (
 export const getInvitationByToken = async (
   token: string,
 ): Promise<Invitation | null> => {
-  const q = query(invitationsCollection, where("token", "==", token));
-  const snap = await getDocs(q);
-  if (snap.empty) return null;
-  const doc = snap.docs[0];
-  const data = doc.data();
-  return {
-    ...data,
-    id: doc.id,
-    createdAt: toDate(data.createdAt),
-    expiresAt: toDate(data.expiresAt),
-  } as Invitation;
+  const toInvitation = (id: string, data: DocumentData) =>
+    ({
+      ...data,
+      id,
+      createdAt: toDate(data.createdAt),
+      expiresAt: toDate(data.expiresAt),
+    }) as Invitation;
+  try {
+    const direct = await getDoc(doc(db, "invitations", token));
+    if (direct.exists()) return toInvitation(direct.id, direct.data());
+  } catch (error) {
+    console.warn("[getInvitationByToken] direct read failed:", error);
+  }
+  // Legacy invitations (random id + token field)
+  try {
+    const q = query(invitationsCollection, where("token", "==", token));
+    const snap = await getDocs(q);
+    if (snap.empty) return null;
+    return toInvitation(snap.docs[0].id, snap.docs[0].data());
+  } catch {
+    return null;
+  }
 };
 
 export const getInvitationsByList = async (
@@ -806,68 +916,172 @@ export const declineInvitation = async (
   });
 };
 
+/** Roles a team invitation may grant. Never "owner". */
+export type TeamInviteRole = "admin" | "member" | "viewer";
+
+const TEAM_INVITE_ROLES: TeamInviteRole[] = ["admin", "member", "viewer"];
+
+const mapInvitationDoc = (id: string, data: DocumentData): Invitation =>
+  ({
+    ...data,
+    id,
+    createdAt: toDate(data.createdAt),
+    expiresAt: toDate(data.expiresAt),
+    acceptedAt: data.acceptedAt ? toDate(data.acceptedAt) : undefined,
+    declinedAt: data.declinedAt ? toDate(data.declinedAt) : undefined,
+    revokedAt: data.revokedAt ? toDate(data.revokedAt) : undefined,
+  }) as Invitation;
+
 /**
- * Create a team invitation with a UUID token.
- * Stored in /invitations with type:"team".
+ * Create a shareable team invitation link.
+ *
+ * The token doubles as the document id: the public invite page reads the
+ * single doc by id (`get`), so invitations never need to be listable by
+ * strangers. Each link admits one person; owners/admins generate as many
+ * as they need and can revoke any pending one.
  */
 export const createTeamInvitation = async (params: {
   teamId: string;
+  teamName: string;
+  teamPhotoURL?: string;
+  teamColor?: string;
   invitedBy: string;
-  invitedEmail?: string;
-  defaultRole: "admin" | "member" | "viewer";
-  token: string;
+  inviterName: string;
+  defaultRole: TeamInviteRole;
   expiresInDays?: number;
-}): Promise<string> => {
-  const inviteRef = doc(invitationsCollection);
-  const expiresAt = new Date(
-    Date.now() + (params.expiresInDays ?? 7) * 24 * 60 * 60 * 1000,
-  ).toISOString();
-  await setDoc(inviteRef, {
-    token: params.token,
-    type: "team",
+}): Promise<Invitation> => {
+  if (!TEAM_INVITE_ROLES.includes(params.defaultRole)) {
+    throw new Error("invalid-role");
+  }
+  const token = crypto.randomUUID();
+  const inviteRef = doc(invitationsCollection, token);
+  const expiresAtMs =
+    Date.now() + (params.expiresInDays ?? 7) * 24 * 60 * 60 * 1000;
+  const data = stripUndefined({
+    token,
+    type: "team" as const,
+    mode: "link" as const,
     targetId: params.teamId,
     teamId: params.teamId,
+    targetName: params.teamName,
+    targetPhotoURL: params.teamPhotoURL || undefined,
+    targetColor: params.teamColor || undefined,
     invitedBy: params.invitedBy,
-    invitedEmail: params.invitedEmail || null,
+    inviterName: params.inviterName,
     defaultRole: params.defaultRole,
-    status: "pending",
-    expiresAt,
-    createdAt: serverTimestamp(),
+    status: "pending" as const,
+    expiresAt: new Date(expiresAtMs).toISOString(),
+    expiresAtMs,
   });
-  return inviteRef.id;
+  await setDoc(inviteRef, { ...data, createdAt: serverTimestamp() });
+  return {
+    ...data,
+    id: token,
+    createdAt: new Date().toISOString(),
+  } as Invitation;
+};
+
+/** Live list of a team's invitation links (owners/admins only by rules). */
+export const subscribeToTeamInvitations = (
+  teamId: string,
+  callback: (invitations: Invitation[]) => void,
+  onError?: (error: unknown) => void,
+): Unsubscribe => {
+  const q = query(
+    invitationsCollection,
+    where("teamId", "==", teamId),
+    where("type", "==", "team"),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => mapInvitationDoc(d.id, d.data()))
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+        );
+      callback(items);
+    },
+    (error) => {
+      console.error("[subscribeToTeamInvitations] Error:", error);
+      onError?.(error);
+      callback([]);
+    },
+  );
+};
+
+/** Revoke a pending team invitation link. The record is kept for audit. */
+export const revokeTeamInvitation = async (
+  invitationId: string,
+  userId: string,
+): Promise<void> => {
+  await updateDoc(doc(db, "invitations", invitationId), {
+    status: "revoked",
+    revokedAt: serverTimestamp(),
+    revokedBy: userId,
+  });
 };
 
 /**
- * Look up a team invitation by token.
- * Returns null if not found or already accepted/expired.
+ * Look up a team invitation by token. New links use the token as doc id;
+ * older links stored a random id with a `token` field, so fall back to a
+ * query (only answered for people the rules allow to list it).
  */
 export const getTeamInvitationByToken = async (
   token: string,
 ): Promise<Invitation | null> => {
-  const q = query(
-    invitationsCollection,
-    where("token", "==", token),
-    where("type", "==", "team"),
-  );
-  const snap = await getDocs(q);
-  if (snap.empty) return null;
-  const invDoc = snap.docs[0];
-  const data = invDoc.data();
-  return {
-    ...data,
-    id: invDoc.id,
-    createdAt: toDate(data.createdAt),
-    expiresAt: toDate(data.expiresAt),
-  } as Invitation;
+  try {
+    const direct = await getDoc(doc(db, "invitations", token));
+    if (direct.exists() && direct.data().type === "team") {
+      return mapInvitationDoc(direct.id, direct.data());
+    }
+  } catch (error) {
+    console.warn("[getTeamInvitationByToken] direct read failed:", error);
+  }
+  try {
+    const q = query(
+      invitationsCollection,
+      where("token", "==", token),
+      where("type", "==", "team"),
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return null;
+    return mapInvitationDoc(snap.docs[0].id, snap.docs[0].data());
+  } catch {
+    return null;
+  }
+};
+
+/** True when the user already belongs to the team (doc readable + listed). */
+const isAlreadyTeamMember = async (
+  teamId: string,
+  userId: string,
+): Promise<boolean> => {
+  try {
+    const snap = await getDoc(doc(db, "teams", teamId));
+    if (!snap.exists()) return false;
+    const data = snap.data();
+    return (
+      data.owner === userId ||
+      (data.memberIds ?? []).includes(userId) ||
+      (data.members ?? []).some((m: TeamMember) => m.userId === userId)
+    );
+  } catch {
+    // Non-members cannot read the team document at all.
+    return false;
+  }
 };
 
 /**
- * Mark a team invitation as accepted and add the user to the team.
+ * Accept a team invitation: marks it accepted and adds the user to the team
+ * (legacy arrays + members/{uid}) in one atomic batch. The Firestore rules
+ * re-check every condition (pending, not expired, role, not yet a member).
  */
 export const acceptTeamInvitation = async (
   invitation: Invitation,
   userId: string,
-): Promise<void> => {
+): Promise<{ teamId: string; alreadyMember: boolean }> => {
   const teamId = invitation.teamId ?? invitation.targetId;
   if (!teamId) throw new Error("Invitation has no teamId");
 
@@ -878,18 +1092,38 @@ export const acceptTeamInvitation = async (
   ]);
   if (!invitationSnapshot.exists()) throw new Error("Invitation not found");
 
-  const current = invitationSnapshot.data() as Invitation;
+  const current = invitationSnapshot.data() as Invitation & {
+    expiresAtMs?: number;
+  };
   if (current.status !== "pending") {
-    if (current.status === "accepted" && current.acceptedBy === userId) return;
+    if (current.status === "accepted" && current.acceptedBy === userId) {
+      return { teamId, alreadyMember: true };
+    }
+    if (current.status === "revoked") throw new Error("Invitation revoked");
     throw new Error("Invitation already processed");
   }
-  if (new Date(toDate(current.expiresAt)).getTime() <= Date.now()) {
-    throw new Error("Invitation expired");
-  }
+  const expiresMs =
+    current.expiresAtMs ?? new Date(toDate(current.expiresAt)).getTime();
+  if (expiresMs <= Date.now()) throw new Error("Invitation expired");
 
   const userData = userSnapshot.data() ?? {};
+  if (
+    current.invitedEmail &&
+    String(userData.email || "").toLowerCase() !==
+      current.invitedEmail.toLowerCase()
+  ) {
+    throw new Error("Invitation belongs to another account");
+  }
+
+  // Never consume a link for someone who is already inside the team.
+  if (await isAlreadyTeamMember(teamId, userId)) {
+    return { teamId, alreadyMember: true };
+  }
+
+  const role = TEAM_INVITE_ROLES.includes(current.defaultRole as TeamInviteRole)
+    ? (current.defaultRole as TeamInviteRole)
+    : "member";
   const joinedAt = new Date().toISOString();
-  const role = (current.defaultRole as TeamRole) || "member";
   const batch = writeBatch(db);
   batch.update(doc(db, "teams", teamId), {
     members: arrayUnion({
@@ -922,6 +1156,7 @@ export const acceptTeamInvitation = async (
   });
   await batch.commit();
 
+  const name = userData.name || "Un usuario";
   await logTeamActivity(teamId, {
     teamId,
     userId,
@@ -931,8 +1166,9 @@ export const acceptTeamInvitation = async (
     entityType: "member",
     entityId: userId,
     entityName: userData.name || "Usuario",
-    detail: `${userData.name || "Un usuario"} se unió al equipo`,
+    detail: `${name} se unió al equipo mediante un enlace de invitación`,
   });
+  return { teamId, alreadyMember: false };
 };
 
 export const deleteInvitationsByList = async (
@@ -1166,8 +1402,9 @@ export const deleteTeam = async (teamId: string): Promise<void> => {
         invitationsCollection,
         where("listId", "==", listDoc.id),
       );
-      const invitesSnap = await getDocs(invitesQuery);
-      for (const inviteDoc of invitesSnap.docs) {
+      // Not fatal: invitations are only listable by whoever manages them.
+      const invitesSnap = await getDocs(invitesQuery).catch(() => null);
+      for (const inviteDoc of invitesSnap?.docs ?? []) {
         currentBatch.delete(inviteDoc.ref);
         operationCount++;
         await commitIfNeeded();
@@ -1184,8 +1421,8 @@ export const deleteTeam = async (teamId: string): Promise<void> => {
       invitationsCollection,
       where("teamId", "==", teamId),
     );
-    const teamInvitesSnap = await getDocs(teamInvitesQuery);
-    for (const inviteDoc of teamInvitesSnap.docs) {
+    const teamInvitesSnap = await getDocs(teamInvitesQuery).catch(() => null);
+    for (const inviteDoc of teamInvitesSnap?.docs ?? []) {
       currentBatch.delete(inviteDoc.ref);
       operationCount++;
       await commitIfNeeded();
@@ -1769,7 +2006,10 @@ export const acceptInvitation = async (
     updatedAt: serverTimestamp(),
   });
 
-  if (current.teamId) {
+  // Joining a team list also joins its team — unless the user already
+  // belongs to it (a duplicate entry would be rejected by the rules and
+  // fail the whole acceptance).
+  if (current.teamId && !(await isAlreadyTeamMember(current.teamId, userId))) {
     batch.update(doc(db, "teams", current.teamId), {
       members: arrayUnion({
         userId,
@@ -2689,259 +2929,4 @@ export const subscribeToReportsByTask = (
       callback([]);
     },
   );
-};
-
-// ============================================
-// ÍTEM 12 — Forms (Google Forms-like)
-// ============================================
-
-export const formsCollection = collection(db, "forms");
-
-export const createForm = async (
-  form: Omit<Form, "id" | "createdAt" | "updatedAt" | "responseCount">,
-): Promise<string> => {
-  const formRef = doc(formsCollection);
-  const cleanForm = stripUndefined(form);
-  await setDoc(formRef, {
-    ...cleanForm,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-    responseCount: 0,
-  });
-  return formRef.id;
-};
-
-export const updateForm = async (
-  formId: string,
-  updates: Partial<Form>,
-): Promise<void> => {
-  const formRef = doc(db, "forms", formId);
-  const { id, createdAt, responseCount, ...rest } = updates;
-  const cleanUpdates = stripUndefined(rest) as Record<string, unknown>;
-  await updateDoc(formRef, withTimestamps(cleanUpdates));
-};
-
-export const deleteForm = async (formId: string): Promise<void> => {
-  await deleteDoc(doc(db, "forms", formId));
-};
-
-export const getForm = async (formId: string): Promise<Form | null> => {
-  const docRef = doc(db, "forms", formId);
-  const docSnap = await getDoc(docRef);
-  if (!docSnap.exists()) return null;
-  const data = docSnap.data();
-  return {
-    ...data,
-    id: docSnap.id,
-    createdAt: toDate(data.createdAt),
-    updatedAt: toDate(data.updatedAt),
-    publishedAt: data.publishedAt ? toDate(data.publishedAt) : undefined,
-  } as Form;
-};
-
-export const getFormsByTeam = async (teamId: string): Promise<Form[]> => {
-  const q = query(
-    formsCollection,
-    where("teamId", "==", teamId),
-    orderBy("updatedAt", "desc"),
-    firestoreLimit(100),
-  );
-  const snap = await getDocs(q);
-  return snap.docs.map((doc) => {
-    const data = doc.data();
-    return {
-      ...data,
-      id: doc.id,
-      createdAt: toDate(data.createdAt),
-      updatedAt: toDate(data.updatedAt),
-      publishedAt: data.publishedAt ? toDate(data.publishedAt) : undefined,
-    } as Form;
-  });
-};
-
-export const subscribeToTeamForms = (
-  teamId: string,
-  callback: (forms: Form[]) => void,
-): Unsubscribe => {
-  const q = query(
-    formsCollection,
-    where("teamId", "==", teamId),
-    orderBy("updatedAt", "desc"),
-    firestoreLimit(100),
-  );
-  return onSnapshot(
-    q,
-    (snap) => {
-      const forms = snap.docs.map((doc) => {
-        const data = doc.data();
-        return {
-          ...data,
-          id: doc.id,
-          createdAt: toDate(data.createdAt),
-          updatedAt: toDate(data.updatedAt),
-          publishedAt: data.publishedAt ? toDate(data.publishedAt) : undefined,
-        } as Form;
-      });
-      callback(forms);
-    },
-    () => callback([]),
-  );
-};
-
-export const incrementFormResponseCount = async (
-  formId: string,
-): Promise<void> => {
-  const formRef = doc(db, "forms", formId);
-  await updateDoc(formRef, {
-    responseCount: increment(1),
-    updatedAt: serverTimestamp(),
-  });
-};
-
-// Form participants subcollection
-export const addFormParticipant = async (
-  formId: string,
-  participant: Omit<FormParticipant, "id">,
-): Promise<string> => {
-  const ref = doc(
-    collection(db, "forms", formId, "participants"),
-    participant.userId,
-  );
-  await setDoc(ref, {
-    ...stripUndefined(participant),
-    addedAt: serverTimestamp(),
-  });
-  return ref.id;
-};
-
-export const removeFormParticipant = async (
-  formId: string,
-  userId: string,
-): Promise<void> => {
-  await deleteDoc(doc(db, "forms", formId, "participants", userId));
-};
-
-export const subscribeToFormParticipants = (
-  formId: string,
-  callback: (participants: FormParticipant[]) => void,
-): Unsubscribe => {
-  const q = query(
-    collection(db, "forms", formId, "participants"),
-    orderBy("addedAt", "desc"),
-  );
-  return onSnapshot(
-    q,
-    (snap) => {
-      const participants = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          userId: d.id,
-          userName: data.userName || "",
-          role: data.role || "participant",
-          addedAt: toDate(data.addedAt),
-          addedBy: data.addedBy || "",
-        } as FormParticipant;
-      });
-      callback(participants);
-    },
-    () => callback([]),
-  );
-};
-
-// Form responses subcollection
-export const createFormResponse = async (
-  response: Omit<FormResponse, "id" | "submittedAt">,
-): Promise<string> => {
-  const ref = doc(collection(db, "forms", response.formId, "responses"));
-  await setDoc(ref, {
-    ...stripUndefined(response),
-    submittedAt: serverTimestamp(),
-  });
-  return ref.id;
-};
-
-export const updateFormResponse = async (
-  formId: string,
-  responseId: string,
-  updates: Partial<FormResponse>,
-): Promise<void> => {
-  const ref = doc(db, "forms", formId, "responses", responseId);
-  await updateDoc(ref, withTimestamps(stripUndefined(updates)));
-};
-
-export const deleteFormResponse = async (
-  formId: string,
-  responseId: string,
-): Promise<void> => {
-  await deleteDoc(doc(db, "forms", formId, "responses", responseId));
-};
-
-export const getFormResponses = async (
-  formId: string,
-): Promise<FormResponse[]> => {
-  const q = query(
-    collection(db, "forms", formId, "responses"),
-    orderBy("submittedAt", "desc"),
-    firestoreLimit(500),
-  );
-  const snap = await getDocs(q);
-  return snap.docs.map((doc) => {
-    const data = doc.data();
-    return {
-      ...data,
-      id: doc.id,
-      submittedAt: toDate(data.submittedAt),
-    } as FormResponse;
-  });
-};
-
-export const subscribeToFormResponses = (
-  formId: string,
-  callback: (responses: FormResponse[]) => void,
-): Unsubscribe => {
-  const q = query(
-    collection(db, "forms", formId, "responses"),
-    orderBy("submittedAt", "desc"),
-    firestoreLimit(500),
-  );
-  return onSnapshot(
-    q,
-    (snap) => {
-      const responses = snap.docs.map((doc) => {
-        const data = doc.data();
-        return {
-          ...data,
-          id: doc.id,
-          submittedAt: toDate(data.submittedAt),
-        } as FormResponse;
-      });
-      callback(responses);
-    },
-    () => callback([]),
-  );
-};
-
-export const getUserForms = async (userId: string): Promise<Form[]> => {
-  // Get forms where user is owner or participant
-  const q = query(
-    formsCollection,
-    where("createdBy", "==", userId),
-    orderBy("updatedAt", "desc"),
-    firestoreLimit(50),
-  );
-  const snap = await getDocs(q);
-  const ownedForms = snap.docs.map((doc) => {
-    const data = doc.data();
-    return {
-      ...data,
-      id: doc.id,
-      createdAt: toDate(data.createdAt),
-      updatedAt: toDate(data.updatedAt),
-      publishedAt: data.publishedAt ? toDate(data.publishedAt) : undefined,
-    } as Form;
-  });
-
-  // Get forms where user is participant (subcollection query would be expensive)
-  // For now, return owned forms. Participant filtering can be enhanced later.
-  return ownedForms;
 };

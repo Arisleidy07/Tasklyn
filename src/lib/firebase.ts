@@ -16,7 +16,6 @@ import {
   persistentMultipleTabManager,
 } from "firebase/firestore";
 import { getStorage, connectStorageEmulator } from "firebase/storage";
-import { getMessaging } from "firebase/messaging";
 
 // Local testing against the Firebase Emulator Suite (never production data).
 // Off unless NEXT_PUBLIC_USE_FIREBASE_EMULATORS=true (see `npm run dev:emulators`).
@@ -47,14 +46,14 @@ const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
 
 export const auth = getAuth(app);
 
-// Use initializeFirestore with long-polling auto-detection to prevent
-// the Firebase watch-stream "INTERNAL ASSERTION FAILED: Unexpected state (ID: ca9)
-// CONTEXT: {ve:-1}" bug which occurs on WebSocket race conditions.
+// Streaming WebChannel transport (the SDK default). Long polling is only used
+// when the SDK auto-detects a proxy that buffers streams — forcing it for
+// everyone added a full HTTP round trip to every listener update and write ack.
 // try/catch guards against Next.js hot-reload calling initializeFirestore twice.
 export const db = (() => {
   try {
     return initializeFirestore(app, {
-      experimentalForceLongPolling: true,
+      experimentalAutoDetectLongPolling: true,
       // IndexedDB-backed cache: lists/tasks render instantly from the last
       // snapshot and sync in the background — native-app feel, offline-safe.
       localCache: persistentLocalCache({
@@ -92,7 +91,15 @@ if (useEmulators && typeof window !== "undefined") {
 
 export const googleProvider = new GoogleAuthProvider();
 
-export const messaging =
-  typeof window !== "undefined" ? getMessaging(app) : null;
+// Firebase Messaging is loaded on demand (only when notifications are set up),
+// keeping it out of the first-load bundle.
+let messagingPromise: Promise<import("firebase/messaging").Messaging | null> | null = null;
+export const getMessagingInstance = () => {
+  if (typeof window === "undefined") return Promise.resolve(null);
+  messagingPromise ??= import("firebase/messaging")
+    .then(async (m) => ((await m.isSupported()) ? m.getMessaging(app) : null))
+    .catch(() => null);
+  return messagingPromise;
+};
 
 export default app;

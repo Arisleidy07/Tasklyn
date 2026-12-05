@@ -3,6 +3,7 @@
 // ============================================
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import { useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/authStore";
@@ -15,7 +16,9 @@ import { ShieldCheck, RefreshCw, Receipt } from "lucide-react";
 export default function PricingPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, isAuthenticated } = useAuthStore();
+  const { user, isAuthenticated } = useAuthStore(
+    useShallow((s) => ({ user: s.user, isAuthenticated: s.isAuthenticated })),
+  );
   // Pre-select a plan when arriving from the landing page after login
   // (?plan=pro&subscribe=1).
   const [selectedPlan, setSelectedPlan] = useState<"pro" | "business" | null>(

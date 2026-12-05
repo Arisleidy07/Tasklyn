@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import React from "react";
 import { Sun, Moon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -16,7 +17,9 @@ export function ThemeToggle({
   variant = "segment",
   className,
 }: ThemeToggleProps) {
-  const { theme, toggleTheme, setTheme } = useUIStore();
+  const { theme, toggleTheme, setTheme } = useUIStore(
+    useShallow((s) => ({ theme: s.theme, toggleTheme: s.toggleTheme, setTheme: s.setTheme })),
+  );
 
   const sizeClasses = {
     sm: {

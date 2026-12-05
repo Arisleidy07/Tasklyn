@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import { useUIStore } from "@/stores/uiStore";
 import type { AppTheme } from "@/stores/uiStore";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { useOptimisticNav } from "@/hooks/useOptimisticNav";
 import {
   Home,
   LayoutDashboard,
@@ -43,13 +43,13 @@ import { motion } from "framer-motion";
 import { cn } from "@/lib/utils";
 
 export default function Sidebar() {
-  const pathname = usePathname();
+  const { resolve, onNavigate } = useOptimisticNav();
+  const { pathname, searchParams } = resolve();
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
   const lists = useListStore((s) => s.lists);
   const reorderLists = useListStore((s) => s.reorderLists);
   const teams = useTeamStore((s) => s.teams);
-  const searchParams = useSearchParams();
   const view = searchParams.get("view");
   const section = searchParams.get("section");
   const collapsed = useUIStore((s) => s.sidebarCollapsed);
@@ -196,6 +196,7 @@ export default function Sidebar() {
                 >
                   <Link
                     href={item.href}
+                    onClick={() => onNavigate(item.href)}
                     title={collapsed ? item.name : undefined}
                     className={cn(
                       "sidebar-item relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200",
@@ -277,6 +278,7 @@ export default function Sidebar() {
                 <Link
                   key={team.id}
                   href={`/teams/${team.id}`}
+                  onClick={() => onNavigate(`/teams/${team.id}`)}
                   className={cn(
                     "sidebar-item flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-medium transition-all duration-200",
                     active && "shadow-sm",
@@ -331,6 +333,7 @@ export default function Sidebar() {
             {teams.length > 5 && (
               <Link
                 href="/teams"
+                    onClick={() => onNavigate("/teams")}
                 className={cn(
                   "flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] transition-all duration-200 hover:shadow-sm",
                 )}
@@ -372,6 +375,7 @@ export default function Sidebar() {
                 >
                   <Link
                     href="/dashboard?section=lists"
+                    onClick={() => onNavigate("/dashboard?section=lists")}
                     title={collapsed ? "Listas" : undefined}
                     className={cn(
                       "sidebar-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200",
@@ -474,6 +478,7 @@ export default function Sidebar() {
                     >
                       <Link
                         href={`/lists/${list.id}`}
+                        onClick={() => onNavigate(`/lists/${list.id}`)}
                         className={cn(
                           "sidebar-item flex items-center gap-2 px-2 py-2 rounded-xl text-[13px] transition-all duration-200 w-full",
                           active && "shadow-sm",
@@ -534,6 +539,7 @@ export default function Sidebar() {
             )}
             <Link
               href="/profile"
+                    onClick={() => onNavigate("/profile")}
               title={collapsed ? "Perfil" : undefined}
               className={cn(
                 "sidebar-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200",
@@ -568,6 +574,7 @@ export default function Sidebar() {
             </Link>
             <Link
               href="/pricing"
+                    onClick={() => onNavigate("/pricing")}
               title={collapsed ? "Planes" : undefined}
               className={cn(
                 "sidebar-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200",
@@ -589,6 +596,7 @@ export default function Sidebar() {
             </Link>
             <Link
               href="/settings"
+                    onClick={() => onNavigate("/settings")}
               title={collapsed ? "Configuración" : undefined}
               className={cn(
                 "sidebar-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-200",
@@ -657,6 +665,7 @@ export default function Sidebar() {
         >
           <Link
             href="/profile"
+                    onClick={() => onNavigate("/profile")}
             className={cn(
               "flex items-center gap-3 p-2 rounded-xl transition-colors",
               collapsed ? "justify-center" : "",

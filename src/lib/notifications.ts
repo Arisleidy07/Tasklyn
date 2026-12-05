@@ -2,8 +2,7 @@
 // TASKLYN — Notification Engine (FCM + Sound + Toast)
 // ============================================
 
-import { getToken, onMessage } from "firebase/messaging";
-import { messaging } from "./firebase";
+import { getMessagingInstance } from "./firebase";
 
 const VAPID_KEY =
   "BPlmmRi9JsNjHhdxoIu6bn-ssMSIBMeutlDUpcbsIgICzTknmQAmtXSTITFzaEMExkQDJ4_refPDf3DkJh6uXyg";
@@ -32,10 +31,12 @@ export function removeToast(id: number) {
  * Request notification permission and get FCM token.
  */
 export async function requestNotificationPermission(): Promise<string | null> {
-  if (!messaging) return null;
   try {
     const permission = await Notification.requestPermission();
     if (permission !== "granted") return null;
+    const messaging = await getMessagingInstance();
+    if (!messaging) return null;
+    const { getToken } = await import("firebase/messaging");
     const token = await getToken(messaging, { vapidKey: VAPID_KEY });
     return token || null;
   } catch {
@@ -52,15 +53,25 @@ export function registerForegroundHandler(
     body?: string;
     data?: Record<string, string>;
   }) => void,
-): (() => void) | undefined {
-  if (!messaging) return;
-  return onMessage(messaging, (payload) => {
-    onNotification({
-      title: payload.notification?.title,
-      body: payload.notification?.body,
-      data: payload.data as Record<string, string>,
+): () => void {
+  let cancelled = false;
+  let unsubscribe: (() => void) | undefined;
+  void getMessagingInstance().then(async (messaging) => {
+    if (!messaging || cancelled) return;
+    const { onMessage } = await import("firebase/messaging");
+    if (cancelled) return;
+    unsubscribe = onMessage(messaging, (payload) => {
+      onNotification({
+        title: payload.notification?.title,
+        body: payload.notification?.body,
+        data: payload.data as Record<string, string>,
+      });
     });
   });
+  return () => {
+    cancelled = true;
+    unsubscribe?.();
+  };
 }
 
 /**

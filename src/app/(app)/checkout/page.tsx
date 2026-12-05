@@ -3,6 +3,7 @@
 // ============================================
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuthStore } from "@/stores/authStore";
@@ -21,7 +22,9 @@ type PaymentStatus = "idle" | "processing" | "success" | "error" | "cancelled";
 export default function CheckoutPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user } = useAuthStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
   const { plans, loading: plansLoading, error: plansError } = usePayPalPlans();
   const [status, setStatus] = useState<PaymentStatus>("idle");
   const [statusMessage, setStatusMessage] = useState<string | undefined>();

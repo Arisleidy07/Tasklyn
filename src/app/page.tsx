@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/authStore";
 import Logo from "@/components/shared/Logo";
@@ -80,7 +81,9 @@ function ScaledDemo() {
 
 export default function LandingPage() {
   const router = useRouter();
-  const { isAuthenticated, user, login, isLoading } = useAuthStore();
+  const { isAuthenticated, user, login, isLoading } = useAuthStore(
+    useShallow((s) => ({ isAuthenticated: s.isAuthenticated, user: s.user, login: s.login, isLoading: s.isLoading })),
+  );
   const [selectedPlan, setSelectedPlan] = useState<"pro" | "business" | null>(
     null,
   );

@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { TaskList, MemberRole } from "@/types";
 import { useListStore } from "@/stores/listStore";
@@ -92,8 +93,12 @@ export default function MembersPanel({
   isOpen,
   onClose,
 }: MembersPanelProps) {
-  const { user } = useAuthStore();
-  const { updateMemberRole, removeMember, setCustomName } = useListStore();
+  const { user } = useAuthStore(
+    useShallow((s) => ({ user: s.user })),
+  );
+  const { updateMemberRole, removeMember, setCustomName } = useListStore(
+    useShallow((s) => ({ updateMemberRole: s.updateMemberRole, removeMember: s.removeMember, setCustomName: s.setCustomName })),
+  );
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const uniqueMembers = useMemo(
     () =>

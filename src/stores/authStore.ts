@@ -126,7 +126,10 @@ export const useAuthStore = create<AuthState>()(
 let userProfileUnsubscribe: Unsubscribe | null = null;
 
 // Initialize auth state listener
+let authListenerStarted = false;
 export const initAuthListener = () => {
+  if (authListenerStarted) return;
+  authListenerStarted = true;
   if (process.env.NEXT_PUBLIC_UI_PREVIEW === "1") {
     // TEMP visual-QA harness
     import("@/lib/devPreview").then((m) => m.seedDevPreview());
@@ -134,28 +137,20 @@ export const initAuthListener = () => {
   }
   onAuthStateChanged(auth, async (firebaseUser) => {
     if (firebaseUser) {
-      let user = await getUser(firebaseUser.uid);
-
+      const uid = firebaseUser.uid;
+      // Instant start: if this device already has this user's profile
+      // (persisted from the last session), open the app right away and let
+      // the live profile listener refresh it in the background. Only a first
+      // sign-in on this device waits for the profile read.
+      const persisted = useAuthStore.getState().user;
+      let user: User | null = persisted && persisted.id === uid ? persisted : null;
       if (!user) {
-        user = firebaseToUser(firebaseUser);
-        await createUser(user);
-      } else {
-        // Sync Firebase Auth data to Firestore if the stored name is generic
-        // or if the photo URL has changed (e.g. user updated Google profile)
-        const syncUpdates: Partial<typeof user> = {};
-        const isGenericName =
-          !user.name ||
-          user.name === "Anonymous" ||
-          user.name === "Default User";
-        if (isGenericName && firebaseUser.displayName) {
-          syncUpdates.name = firebaseUser.displayName;
-        }
-        if (firebaseUser.photoURL && user.photoURL !== firebaseUser.photoURL) {
-          syncUpdates.photoURL = firebaseUser.photoURL;
-        }
-        if (Object.keys(syncUpdates).length > 0) {
-          await updateUser(firebaseUser.uid, syncUpdates);
-          user = { ...user, ...syncUpdates };
+        user = await getUser(uid).catch(() => null);
+        if (!user) {
+          user = firebaseToUser(firebaseUser);
+          await createUser(user).catch((error) =>
+            console.error("No se pudo crear el perfil:", error),
+          );
         }
       }
 
@@ -168,9 +163,27 @@ export const initAuthListener = () => {
       });
 
       userProfileUnsubscribe?.();
-      userProfileUnsubscribe = subscribeToUser(firebaseUser.uid, (updatedUser) => {
-        if (updatedUser) {
-          useAuthStore.setState({ user: updatedUser });
+      let synced = false;
+      userProfileUnsubscribe = subscribeToUser(uid, (updatedUser) => {
+        if (!updatedUser) return;
+        useAuthStore.setState({ user: updatedUser });
+        if (synced) return;
+        synced = true;
+        // Sync Firebase Auth data to Firestore if the stored name is generic
+        // or the photo URL changed (e.g. user updated their Google profile).
+        const syncUpdates: Partial<User> = {};
+        const isGenericName =
+          !updatedUser.name ||
+          updatedUser.name === "Anonymous" ||
+          updatedUser.name === "Default User";
+        if (isGenericName && firebaseUser.displayName) {
+          syncUpdates.name = firebaseUser.displayName;
+        }
+        if (firebaseUser.photoURL && updatedUser.photoURL !== firebaseUser.photoURL) {
+          syncUpdates.photoURL = firebaseUser.photoURL;
+        }
+        if (Object.keys(syncUpdates).length > 0) {
+          void updateUser(uid, syncUpdates).catch(() => {});
         }
       });
     } else {

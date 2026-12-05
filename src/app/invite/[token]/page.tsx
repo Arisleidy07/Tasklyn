@@ -1,5 +1,6 @@
 "use client";
 
+import { useShallow } from "zustand/react/shallow";
 import React, { useState, useEffect } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/authStore";
@@ -22,10 +23,15 @@ export default function InvitePage() {
   const router = useRouter();
   const token = params.token as string;
 
-  const { user, isAuthenticated, isAuthReady, login } = useAuthStore();
-  const { getInvitation, acceptInvitation, rejectInvitation } =
-    useInvitationStore();
-  const { getList } = useListStore();
+  const { user, isAuthenticated, isAuthReady, login } = useAuthStore(
+    useShallow((s) => ({ user: s.user, isAuthenticated: s.isAuthenticated, isAuthReady: s.isAuthReady, login: s.login })),
+  );
+  const { getInvitation, acceptInvitation, rejectInvitation } = useInvitationStore(
+    useShallow((s) => ({ getInvitation: s.getInvitation, acceptInvitation: s.acceptInvitation, rejectInvitation: s.rejectInvitation })),
+  );
+  const { getList } = useListStore(
+    useShallow((s) => ({ getList: s.getList })),
+  );
 
   const [invitation, setInvitation] =
     useState<Awaited<ReturnType<typeof getInvitation>>>(null);
