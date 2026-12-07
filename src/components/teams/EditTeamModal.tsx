@@ -62,7 +62,8 @@ export default function EditTeamModal({
   const [error, setError] = useState<string | null>(null);
   const [photoURL, setPhotoURL] = useState(team.photoURL);
 
-  // Reset form when modal opens
+  // Reset the form each time the modal opens. Deliberately keyed on the team
+  // id (not the object): live snapshots must not wipe what is being typed.
   useEffect(() => {
     if (isOpen) {
       setName(team.name);
@@ -71,7 +72,8 @@ export default function EditTeamModal({
       setPhotoURL(team.photoURL);
       setError(null);
     }
-  }, [isOpen, team]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, team.id]);
 
   const hasChanges =
     name !== team.name ||
@@ -80,8 +82,8 @@ export default function EditTeamModal({
     photoURL !== team.photoURL;
 
   const handleSave = async () => {
-    if (!name.trim()) {
-      setError("El nombre del equipo es obligatorio");
+    if (name.trim().length < 2) {
+      setError("El nombre debe tener al menos 2 caracteres.");
       return;
     }
 
@@ -97,8 +99,11 @@ export default function EditTeamModal({
       });
       onClose();
     } catch (err) {
+      const code = (err as { code?: string }).code;
       setError(
-        err instanceof Error ? err.message : "Error al guardar los cambios",
+        code === "permission-denied"
+          ? "No tienes permisos para editar este equipo."
+          : "No se pudieron guardar los cambios. Inténtalo de nuevo.",
       );
     } finally {
       setIsSaving(false);
@@ -253,13 +258,16 @@ export default function EditTeamModal({
             {PRESET_COLORS.map((color) => (
               <button
                 key={color.value}
+                type="button"
+                aria-label={`Color ${color.name}`}
+                aria-pressed={selectedColor === color.value}
                 onClick={() => setSelectedColor(color.value)}
                 disabled={isSaving}
                 className={cn(
                   "w-10 h-10 rounded-xl bg-gradient-to-br transition-all duration-200",
                   "flex items-center justify-center",
                   selectedColor === color.value
-                    ? "ring-2 ring-offset-2 ring-blue-500 scale-110"
+                    ? "ring-2 ring-offset-2 ring-offset-[var(--bg-card)] ring-blue-500 scale-110"
                     : "hover:scale-105",
                 )}
                 style={{
@@ -278,13 +286,14 @@ export default function EditTeamModal({
         {/* Error message */}
         {error && (
           <div
+            role="alert"
             className="p-3 rounded-lg"
             style={{
-              backgroundColor: "rgba(239, 68, 68, 0.1)",
-              border: "1px solid rgba(239, 68, 68, 0.2)",
+              backgroundColor: "var(--bg-error)",
+              color: "var(--text-error)",
             }}
           >
-            <p className="text-sm" style={{ color: "#ef4444" }}>
+            <p className="text-sm">
               {error}
             </p>
           </div>

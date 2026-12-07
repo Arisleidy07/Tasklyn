@@ -89,7 +89,7 @@ const isDev = process.env.NODE_ENV !== "production";
 
 /** Debug logging — compiled out of production bundles' hot paths. */
 const debugLog = (...args: unknown[]): void => {
-  if (isDev) debugLog(...args);
+  if (isDev) console.log(...args);
 };
 
 const toDate = (timestamp: unknown): string => {
@@ -1683,50 +1683,48 @@ export const getTeamMembersFromSubcollection = async (
 };
 
 /**
- * One-time migration: copies existing members[] from the team doc
- * into the subcollection teams/{teamId}/members/{userId}.
- * Safe to call multiple times — uses setDoc with merge:true.
+ * One-time migration: copies legacy members[] entries that are still missing
+ * from the subcollection teams/{teamId}/members/{userId}. Existing member docs
+ * are never touched, so xp/streak/role stay intact. Only owners/admins can
+ * write member docs, so callers should only run it for them.
  */
 export const migrateTeamMembersToSubcollection = async (
   teamId: string,
 ): Promise<void> => {
   const teamRef = doc(db, "teams", teamId);
-  const teamSnap = await getDoc(teamRef);
+  const [teamSnap, subSnap] = await Promise.all([
+    getDoc(teamRef),
+    getDocs(collection(db, "teams", teamId, "members")),
+  ]);
   if (!teamSnap.exists()) throw new Error("Team not found");
 
-  const data = teamSnap.data();
-  const members: TeamMember[] = data.members || [];
+  const existing = new Set(subSnap.docs.map((d) => d.id));
+  const members: TeamMember[] = (teamSnap.data().members || []).filter(
+    (m: TeamMember) => m?.userId && !existing.has(m.userId),
+  );
+  if (members.length === 0) return;
 
-  if (members.length === 0) {
-    debugLog(`[migrate] Team ${teamId} has no members to migrate`);
-    return;
-  }
-
-  // Fetch all user profiles in parallel
   const profiles = await Promise.all(
-    members.map((m) => getDoc(doc(db, "users", m.userId))),
+    members.map((m) =>
+      getDoc(doc(db, "users", m.userId)).catch(() => null),
+    ),
   );
 
   const batch = writeBatch(db);
-
   members.forEach((m, i) => {
-    const profileData = profiles[i].exists() ? profiles[i].data() : {};
-    const memberSubRef = doc(db, "teams", teamId, "members", m.userId);
-    batch.set(
-      memberSubRef,
-      {
-        userId: m.userId,
-        name: profileData?.name || "",
-        email: profileData?.email || "",
-        photoURL: profileData?.photoURL || "",
-        role: m.role,
-        joinedAt: m.joinedAt || new Date().toISOString(),
-        invitedBy: m.invitedBy || null,
-        xp: 0,
-        streak: 0,
-      },
-      { merge: true }, // safe: won't overwrite existing xp/streak
-    );
+    const profile = profiles[i];
+    const profileData = profile?.exists() ? profile.data() : {};
+    batch.set(doc(db, "teams", teamId, "members", m.userId), {
+      userId: m.userId,
+      name: profileData?.name || "",
+      email: profileData?.email || "",
+      photoURL: profileData?.photoURL || "",
+      role: m.role,
+      joinedAt: m.joinedAt || new Date().toISOString(),
+      invitedBy: m.invitedBy || null,
+      xp: 0,
+      streak: 0,
+    });
   });
 
   await batch.commit();

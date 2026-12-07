@@ -30,6 +30,8 @@ import {
 interface TeamState {
   // Teams
   teams: Team[];
+  /** True once the first teams snapshot arrived (distinguishes "loading" from "empty"). */
+  teamsReady: boolean;
   currentTeam: Team | null;
   loading: boolean;
   error: string | null;
@@ -112,6 +114,7 @@ export const useTeamStore = create<TeamState>()(
     (set, get) => ({
       // Initial state
       teams: [],
+      teamsReady: false,
       currentTeam: null,
       loading: false,
       error: null,
@@ -142,7 +145,7 @@ export const useTeamStore = create<TeamState>()(
             seen.add(t.id);
             return true;
           });
-          set({ teams, loading: false });
+          set({ teams, teamsReady: true, loading: false });
         });
       },
 
@@ -154,7 +157,14 @@ export const useTeamStore = create<TeamState>()(
         Object.keys(membersUnsubscribes).forEach(
           (k) => delete membersUnsubscribes[k],
         );
-        set({ teams: [], currentTeam: null, loading: false, teamMembers: {} });
+        set({
+          teams: [],
+          teamsReady: false,
+          currentTeam: null,
+          loading: false,
+          teamMembers: {},
+          teamMembersLoading: {},
+        });
       },
 
       subscribeToMembersForTeam: (teamId: string) => {
@@ -200,7 +210,7 @@ export const useTeamStore = create<TeamState>()(
         set({ loading: true, error: null });
         try {
           const teams = await getUserTeams(userId);
-          set({ teams, loading: false });
+          set({ teams, teamsReady: true, loading: false });
         } catch (error) {
           console.error("Failed to refresh teams:", error);
           set({ error: (error as Error).message, loading: false });
@@ -209,12 +219,10 @@ export const useTeamStore = create<TeamState>()(
 
       createTeam: async (teamData, ownerId: string) => {
         try {
+          // The live teams subscription picks the new team up on its own
+          // (local writes are reflected immediately), so no extra server read.
           const teamId = await createTeam({ ...teamData, ownerId });
           debugLog("✅ Team created:", teamId);
-
-          // Refresh teams list to include the new team
-          await get().refreshTeams(ownerId);
-
           return teamId;
         } catch (error) {
           console.error("Failed to create team:", error);

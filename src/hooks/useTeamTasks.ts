@@ -7,6 +7,8 @@ import {
 } from "@/lib/firestore";
 import type { Task } from "@/types";
 
+const EMPTY_LIST_TEAM: Map<string, string> = new Map();
+
 /**
  * Real-time tasks of every list that belongs to the given teams, read
  * straight from Firestore (not only the lists shared with the viewer).
@@ -59,7 +61,7 @@ export function useTeamTasks(teamIds: string[]) {
 
   return {
     tasks: teamTasks,
-    listTeam: listTeam ?? new Map<string, string>(),
+    listTeam: listTeam ?? EMPTY_LIST_TEAM,
     loading: listTeam === null || tasks === null,
   };
 }

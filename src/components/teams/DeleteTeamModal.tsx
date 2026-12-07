@@ -1,14 +1,9 @@
 "use client";
 
 import React, { useState } from "react";
-import {
-  AlertTriangle,
-  Loader2,
-  Users,
-  FolderOpen,
-  Trash2,
-} from "lucide-react";
+import { AlertTriangle, Users, FolderOpen, Trash2 } from "lucide-react";
 import Modal from "@/components/ui/Modal";
+import Button from "@/components/ui/Button";
 import type { Team } from "@/types";
 
 interface DeleteTeamModalProps {
@@ -68,36 +63,24 @@ export default function DeleteTeamModal({
       disableClose={isDeleting}
       footer={
         <div className="flex gap-3">
-          <button
+          <Button
+            variant="outline"
             onClick={handleClose}
             disabled={isDeleting}
-            className="flex-1 min-h-[44px] rounded-xl text-sm font-medium transition-colors"
-            style={{
-              backgroundColor: "var(--bg-secondary)",
-              color: "var(--text-secondary)",
-            }}
+            className="flex-1 h-10"
           >
             Cancelar
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="danger"
             onClick={handleConfirm}
             disabled={isDeleting}
-            className="flex-1 min-h-[44px] rounded-xl text-sm font-semibold transition-colors flex items-center justify-center gap-2"
-            style={{
-              backgroundColor: isDeleting ? "rgba(239,68,68,0.5)" : "#ef4444",
-              color: "#fff",
-            }}
+            isLoading={isDeleting}
+            icon={isDeleting ? undefined : <Trash2 size={15} />}
+            className="flex-1 h-10"
           >
-            {isDeleting ? (
-              <>
-                <Loader2 size={15} className="animate-spin" /> Eliminando...
-              </>
-            ) : (
-              <>
-                <Trash2 size={15} /> Eliminar equipo
-              </>
-            )}
-          </button>
+            {isDeleting ? "Eliminando…" : "Eliminar equipo"}
+          </Button>
         </div>
       }
     >
@@ -119,14 +102,18 @@ export default function DeleteTeamModal({
               style={{ color: "var(--text-secondary)" }}
             >
               <FolderOpen size={14} />
-              <span>{listCount} listas</span>
+              <span>
+                {listCount} lista{listCount !== 1 ? "s" : ""}
+              </span>
             </div>
             <div
               className="flex items-center gap-1.5"
               style={{ color: "var(--text-secondary)" }}
             >
               <Users size={14} />
-              <span>{memberCount} miembros</span>
+              <span>
+                {memberCount} miembro{memberCount !== 1 ? "s" : ""}
+              </span>
             </div>
           </div>
         </div>
@@ -134,9 +121,9 @@ export default function DeleteTeamModal({
         {/* What will be deleted */}
         <div className="space-y-1.5">
           {[
-            "Miembros del equipo",
-            "Configuración e información",
-            "Invitaciones pendientes",
+            "Listas del equipo con todas sus tareas y comentarios",
+            "Miembros, invitaciones e historial del equipo",
+            "Metas, logros y configuración",
           ].map((item) => (
             <div
               key={item}
@@ -152,13 +139,14 @@ export default function DeleteTeamModal({
         {/* Error message */}
         {error && (
           <div
-            className="mt-4 p-3 rounded-xl"
+            role="alert"
+            className="p-3 rounded-xl"
             style={{
-              backgroundColor: "rgba(239,68,68,0.08)",
-              border: "1px solid rgba(239,68,68,0.2)",
+              backgroundColor: "var(--bg-error)",
+              color: "var(--text-error)",
             }}
           >
-            <p className="text-sm" style={{ color: "#ef4444" }}>
+            <p className="text-sm">
               {error}
             </p>
           </div>

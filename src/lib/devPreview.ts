@@ -143,6 +143,8 @@ export function seedDevPreview() {
   };
   useTeamStore.setState({
     teams: [team],
+    teamsReady: true,
+    teamMembersLoading: { team1: false },
     teamMembers: {
       team1: team.members.map((m) => ({
         ...m,
