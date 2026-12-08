@@ -120,7 +120,9 @@ export default function Modal({
             }
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             className={cn(
-              "z-10 flex flex-col w-full h-full overflow-hidden",
+              // Height follows content (capped by max-h); only fullscreen
+              // fills the viewport, via sizeMap.
+              "z-10 flex flex-col w-full overflow-hidden",
               size === "fullscreen"
                 ? "rounded-none"
                 : "rounded-t-2xl sm:rounded-2xl max-h-[92dvh] sm:max-h-[90dvh] shadow-[var(--shadow-modal)]",

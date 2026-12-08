@@ -29,11 +29,13 @@ import {
   Calendar,
   ClipboardList,
   Loader2,
+  LogOut,
 } from "lucide-react";
 import { useAuthStore } from "@/stores/authStore";
 import { useTeamStore } from "@/stores/teamStore";
 import { useListStore } from "@/stores/listStore";
 import { showToast } from "@/stores/toastStore";
+import { notifyUser } from "@/lib/notify";
 import Header from "@/components/layout/Header";
 import ConfirmDeleteDialog from "@/components/ui/ConfirmDeleteDialog";
 import Button from "@/components/ui/Button";
@@ -194,6 +196,8 @@ export default function TeamDetailPage() {
   // Set once the team was deleted here, so the page does not flash
   // "not found" while navigating away.
   const [leaving, setLeaving] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const [leaveLoading, setLeaveLoading] = useState(false);
 
   // Live members subcollection.
   useEffect(() => {
@@ -410,6 +414,13 @@ export default function TeamDetailPage() {
     try {
       await useTeamStore.getState().removeTeamMember(teamId, memberId);
       showToast({ variant: "success", message: `${name} ya no forma parte del equipo` });
+      void notifyUser({
+        userId: memberId,
+        type: "removed_from_team",
+        title: `Ya no formas parte de ${team.name}`,
+        body: `${user.name} te quitó del equipo`,
+        data: { teamId },
+      });
     } catch (e) {
       showToast({
         variant: "error",
@@ -475,6 +486,34 @@ export default function TeamDetailPage() {
       );
     }
     showToast({ variant: "success", message: `Equipo “${name}” eliminado` });
+    router.replace("/teams");
+  };
+
+  const handleLeaveTeam = async () => {
+    if (isOwner) return;
+    const name = team.name;
+    const ownerId = team.owner;
+    setLeaveLoading(true);
+    setLeaving(true);
+    try {
+      await useTeamStore.getState().leaveTeam(teamId, user.id);
+    } catch (e) {
+      setLeaving(false);
+      setLeaveLoading(false);
+      showToast({
+        variant: "error",
+        message: errorMessage(e, "No se pudo salir del equipo. Inténtalo de nuevo."),
+      });
+      return;
+    }
+    void notifyUser({
+      userId: ownerId,
+      type: "removed_from_team",
+      title: `${user.name} salió de ${name}`,
+      body: "Dejó el equipo por decisión propia",
+      data: { teamId },
+    });
+    showToast({ variant: "success", message: `Saliste del equipo “${name}”` });
     router.replace("/teams");
   };
 
@@ -808,19 +847,24 @@ export default function TeamDetailPage() {
                   <ul className="space-y-3">
                     {activityLog.map((entry) => {
                       const when = new Date(entry.timestamp);
+                      const who = entry.userName || "Usuario";
+                      // Some entries already start with the person's name.
+                      const detail = (entry.detail || "").startsWith(who)
+                        ? entry.detail.slice(who.length).trimStart()
+                        : entry.detail;
                       return (
                         <li key={entry.id} className="flex items-start gap-3">
                           <Avatar
-                            name={entry.userName || "Usuario"}
+                            name={who}
                             photoURL={entry.userPhotoURL}
                             size="sm"
                           />
                           <div className="flex-1 min-w-0">
                             <p className="text-sm text-[var(--text-secondary)] break-words">
                               <span className="font-medium text-[var(--text-primary)]">
-                                {entry.userName || "Usuario"}
+                                {who}
                               </span>{" "}
-                              {entry.detail}
+                              {detail}
                             </p>
                             {!Number.isNaN(when.getTime()) && (
                               <p className="text-[11px] text-[var(--text-tertiary)] mt-0.5">
@@ -1218,6 +1262,27 @@ export default function TeamDetailPage() {
               </div>
             </section>
 
+            {/* Leave team (everyone but the owner) */}
+            {!isOwner && (
+              <section className="p-5 rounded-2xl border border-red-500/30 bg-red-500/[0.04]">
+                <h3 className="text-sm font-semibold mb-1.5 flex items-center gap-2 text-red-500">
+                  <LogOut size={15} /> Salir del equipo
+                </h3>
+                <p className="text-xs mb-4 text-[var(--text-secondary)]">
+                  Dejarás de ver las listas, tareas y reportes de este equipo.
+                  Para volver necesitarás una nueva invitación.
+                </p>
+                <Button
+                  variant="danger"
+                  size="sm"
+                  icon={<LogOut size={14} />}
+                  onClick={() => setConfirmLeave(true)}
+                >
+                  Salir del equipo
+                </Button>
+              </section>
+            )}
+
             {/* Danger zone */}
             {isOwner && (
               <section className="p-5 rounded-2xl border border-red-500/30 bg-red-500/[0.04]">
@@ -1272,6 +1337,21 @@ export default function TeamDetailPage() {
           <>
             ¿Quitar a <strong>{pendingRemoval?.name}</strong> del equipo? Perderá
             el acceso a las listas del equipo.
+          </>
+        }
+      />
+
+      <ConfirmDeleteDialog
+        isOpen={confirmLeave}
+        onClose={() => !leaveLoading && setConfirmLeave(false)}
+        onConfirm={handleLeaveTeam}
+        loading={leaveLoading}
+        title="Salir del equipo"
+        confirmLabel="Salir"
+        message={
+          <>
+            ¿Seguro que quieres salir de <strong>{team.name}</strong>? Perderás el
+            acceso a sus listas y tareas.
           </>
         }
       />

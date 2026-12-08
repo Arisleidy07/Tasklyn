@@ -80,8 +80,9 @@ export default function TeamInvitePage() {
           (teamData.owner === user.id ||
             teamData.members?.some((m) => m.userId === user.id) ||
             teamData.memberIds?.includes(user.id))) ||
-          (teamId ? isTeamMember(teamId, user.id) : false) ||
-          (inv.status === "accepted" && inv.acceptedBy === user.id));
+          (teamId ? isTeamMember(teamId, user.id) : false));
+      // Note: an invitation this user accepted earlier does not prove they
+      // are still a member (they may have left), so it is not checked here.
 
       if (isAuthenticated && alreadyInTeam) {
         setStatus("already-member");

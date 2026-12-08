@@ -14,6 +14,7 @@ import {
   deleteTeam,
   addTeamMember,
   removeTeamMember,
+  leaveTeam,
   updateTeamMemberRole,
   subscribeToUserTeams,
   subscribeToTeamMembers,
@@ -72,6 +73,7 @@ interface TeamState {
     invitedBy?: string,
   ) => Promise<void>;
   removeTeamMember: (teamId: string, userId: string) => Promise<void>;
+  leaveTeam: (teamId: string, userId: string) => Promise<void>;
   updateTeamMemberRole: (
     teamId: string,
     userId: string,
@@ -289,6 +291,16 @@ export const useTeamStore = create<TeamState>()(
           set({ error: (error as Error).message });
           throw error;
         }
+      },
+
+      leaveTeam: async (teamId: string, userId: string) => {
+        await leaveTeam(teamId, userId);
+        // Drop it locally right away; the subscription confirms it.
+        set((state) => ({
+          teams: state.teams.filter((t) => t.id !== teamId),
+          currentTeam:
+            state.currentTeam?.id === teamId ? null : state.currentTeam,
+        }));
       },
 
       updateTeamMemberRole: async (

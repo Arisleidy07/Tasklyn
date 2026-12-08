@@ -57,7 +57,7 @@ export default function DeleteTeamModal({
       isOpen={isOpen}
       onClose={handleClose}
       title="¿Eliminar equipo?"
-      description="Esta acción no se puede deshacer. Todos los datos serán eliminados permanentemente."
+      description="Esta acción no se puede deshacer."
       size="sm"
       icon={<AlertTriangle size={22} style={{ color: "#ef4444" }} />}
       disableClose={isDeleting}

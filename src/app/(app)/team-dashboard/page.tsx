@@ -243,11 +243,23 @@ function CreateGoalModal({
     if (!title.trim() || !validTarget) return;
     setSaving(true);
     setError("");
-    const now = new Date();
-    const end = new Date(now);
-    if (period === "weekly") end.setDate(end.getDate() + 7);
-    else if (period === "monthly") end.setMonth(end.getMonth() + 1);
-    else end.setMonth(end.getMonth() + 3);
+    // Goals follow the calendar: this week (Mon–Sun), this month or this
+    // quarter, so tasks already completed in the period count.
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    let next: Date;
+    if (period === "weekly") {
+      start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+      next = new Date(start);
+      next.setDate(start.getDate() + 7);
+    } else if (period === "monthly") {
+      start.setDate(1);
+      next = new Date(start.getFullYear(), start.getMonth() + 1, 1);
+    } else {
+      start.setMonth(Math.floor(start.getMonth() / 3) * 3, 1);
+      next = new Date(start.getFullYear(), start.getMonth() + 3, 1);
+    }
+    const end = new Date(next.getTime() - 1);
     try {
       await createGoal({
         teamId,
@@ -257,7 +269,7 @@ function CreateGoalModal({
         currentValue: 0,
         type,
         period,
-        startDate: now.toISOString(),
+        startDate: start.toISOString(),
         endDate: end.toISOString(),
         createdBy: userId,
         achieved: false,
@@ -374,7 +386,8 @@ function CreateGoalModal({
           )}
         </div>
         <p className="text-xs text-[var(--text-tertiary)]">
-          El progreso se calcula automáticamente con las tareas reales del equipo.
+          El progreso se calcula automáticamente con las tareas del equipo
+          completadas en la semana, mes o trimestre en curso.
         </p>
         {error && (
           <p role="alert" className="text-sm" style={{ color: "var(--text-error)" }}>
@@ -797,11 +810,11 @@ export default function TeamDashboardPage() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6">
           <section className={cn(cardClass, "p-5 sm:p-6")}>
             <div className="flex items-center justify-between gap-3 mb-5">
-              <div className="flex items-center gap-3">
-                <span className="w-10 h-10 rounded-xl flex items-center justify-center bg-emerald-500/10 text-emerald-500">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 bg-emerald-500/10 text-emerald-500">
                   <Target size={18} />
                 </span>
-                <div>
+                <div className="min-w-0">
                   <h3 className="font-semibold text-[var(--text-primary)]">Metas del equipo</h3>
                   <p className="text-sm text-[var(--text-secondary)]">
                     {sortedGoals.length} meta{sortedGoals.length !== 1 ? "s" : ""}
@@ -813,6 +826,7 @@ export default function TeamDashboardPage() {
                   size="sm"
                   variant="secondary"
                   icon={<Plus size={14} />}
+                  className="flex-shrink-0 whitespace-nowrap"
                   onClick={() => setShowGoalModal(true)}
                 >
                   Nueva meta

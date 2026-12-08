@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:rules": "firebase emulators:exec --config firebase.rules-test.json --project demo-tasklyn --only auth,firestore,storage \"node --test tests/rules/storage-rules.test.mjs\"",
+    "test:rules": "firebase emulators:exec --config firebase.rules-test.json --project demo-tasklyn --only auth,firestore,storage \"node --test tests/rules/storage-rules.test.mjs tests/rules/team-invitations.test.mjs tests/rules/team-leave.test.mjs\"",
     "test:unit": "node --experimental-strip-types --no-warnings --test tests/unit/taskPasteParser.test.ts",
     "test": "npm run test:unit",
     "typecheck": "tsc --noEmit",

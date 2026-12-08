@@ -121,6 +121,27 @@ async function copyText(text: string) {
   document.body.removeChild(ta);
 }
 
+const fmtLongDate = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? ""
+    : d.toLocaleDateString("es-ES", { day: "numeric", month: "long" });
+};
+
+/** Message body (without the link) used when copying or sharing an invite. */
+function inviteIntro(inv: Invitation, teamName: string) {
+  const role = (ROLE_LABEL[inv.defaultRole] ?? "Técnico").toLowerCase();
+  return `¡Hola! 👋 Te invito a ser parte de mi equipo «${teamName}» en Tasklyn como ${role}.\n\nHaz clic en el enlace para unirte:`;
+}
+
+/** Full invitation text: greeting, link and expiry. */
+function inviteMessage(inv: Invitation, teamName: string) {
+  const expires = fmtLongDate(inv.expiresAt);
+  return `${inviteIntro(inv, teamName)}\n${linkFor(inv.token)}${
+    expires ? `\n\nEl enlace es personal y vence el ${expires}.` : ""
+  }`;
+}
+
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString("es-ES", {
     day: "numeric",
@@ -226,7 +247,7 @@ export default function TeamInviteModal({
       });
       setLatest(inv);
       try {
-        await copyText(linkFor(inv.token));
+        await copyText(inviteMessage(inv, team.name));
         setCopiedId(inv.id);
         window.setTimeout(() => setCopiedId(null), 2200);
       } catch {
@@ -246,7 +267,7 @@ export default function TeamInviteModal({
 
   const handleCopy = async (inv: Invitation) => {
     try {
-      await copyText(linkFor(inv.token));
+      await copyText(inviteMessage(inv, team.name));
       setCopiedId(inv.id);
       window.setTimeout(() => setCopiedId(null), 2000);
     } catch {
@@ -259,8 +280,8 @@ export default function TeamInviteModal({
     if (navigator.share) {
       try {
         await navigator.share({
-          title: `Únete a ${team.name} en Tasklyn`,
-          text: `${currentUser.name} te invita al equipo "${team.name}" en Tasklyn.`,
+          title: `Invitación al equipo ${team.name}`,
+          text: inviteIntro(inv, team.name),
           url,
         });
         return;
@@ -356,8 +377,8 @@ export default function TeamInviteModal({
               type="button"
               onClick={() => handleCopy(inv)}
               className="tl-icon-btn tl-icon-btn-sm"
-              title="Copiar enlace"
-              aria-label="Copiar enlace"
+              title="Copiar invitación"
+              aria-label="Copiar invitación"
             >
               {copiedId === inv.id ? (
                 <Check size={15} className="text-emerald-500" />
@@ -463,15 +484,16 @@ export default function TeamInviteModal({
                   <p className="text-xs font-medium text-emerald-600 flex items-center gap-1.5">
                     <Check size={13} />
                     {copiedId === latest.id
-                      ? "Enlace generado y copiado"
-                      : "Enlace generado"}
+                      ? "Invitación generada y copiada"
+                      : "Invitación generada"}
                   </p>
-                  <input
+                  <textarea
                     readOnly
-                    value={linkFor(latest.token)}
+                    rows={8}
+                    value={inviteMessage(latest, team.name)}
                     onFocus={(e) => e.currentTarget.select()}
-                    aria-label="Enlace de invitación"
-                    className="w-full px-3 py-2 rounded-lg text-xs font-mono outline-none"
+                    aria-label="Mensaje de invitación"
+                    className="w-full px-3 py-2.5 rounded-lg text-xs leading-relaxed outline-none resize-none"
                     style={{
                       backgroundColor: "var(--bg-input)",
                       border: "1px solid var(--border-input)",
@@ -492,7 +514,7 @@ export default function TeamInviteModal({
                       }
                       onClick={() => handleCopy(latest)}
                     >
-                      {copiedId === latest.id ? "Copiado" : "Copiar"}
+                      {copiedId === latest.id ? "Copiado" : "Copiar invitación"}
                     </Button>
                     <Button
                       variant="secondary"
@@ -511,9 +533,9 @@ export default function TeamInviteModal({
                 className="text-[11.5px] leading-relaxed"
                 style={{ color: "var(--text-tertiary)" }}
               >
-                Cada enlace sirve para una sola persona. Quien lo abra podrá
-                aceptar o rechazar la invitación; al aceptar se une
-                automáticamente con el rol elegido.
+                Al copiar se incluye un mensaje de bienvenida con el enlace,
+                listo para pegar en WhatsApp, correo o SMS. Cada enlace sirve
+                para una sola persona: al aceptar se une con el rol elegido.
               </p>
             </section>
 

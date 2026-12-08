@@ -1610,6 +1610,74 @@ export const removeTeamMember = async (
   batch.delete(memberSubRef);
 
   await batch.commit();
+
+  // 3. Drop the user from the team's lists so they stop seeing them.
+  await removeUserFromTeamLists(teamId, userId);
+};
+
+/**
+ * Removes a user from every list of a team they are a member of (lists they
+ * own are kept). Best effort: a list that cannot be updated is skipped so the
+ * team removal itself never fails because of it.
+ */
+const removeUserFromTeamLists = async (
+  teamId: string,
+  userId: string,
+): Promise<void> => {
+  // Single-field query (no composite index); team filtered client-side.
+  const snap = await getDocs(
+    query(listsCollection, where("memberIds", "array-contains", userId)),
+  ).catch(() => null);
+  if (!snap) return;
+  await Promise.all(
+    snap.docs
+      .filter((d) => d.data().teamId === teamId && d.data().owner !== userId)
+      .map((d) => {
+        const members: ListMember[] = (d.data().members || []).filter(
+          (m: ListMember) => m.userId !== userId,
+        );
+        return updateDoc(d.ref, {
+          members,
+          memberIds: members.map((m) => m.userId),
+          updatedAt: serverTimestamp(),
+        }).catch((error) =>
+          console.error("[removeUserFromTeamLists] Skipped list", d.id, error),
+        );
+      }),
+  );
+};
+
+/** The current user leaves a team they belong to (never its owner). */
+export const leaveTeam = async (
+  teamId: string,
+  userId: string,
+): Promise<void> => {
+  const teamRef = doc(db, "teams", teamId);
+  const teamSnap = await getDoc(teamRef);
+  if (!teamSnap.exists()) throw new Error("Team not found");
+  const data = teamSnap.data();
+  if (data.owner === userId) throw new Error("The owner cannot leave the team");
+
+  const members: TeamMember[] = (data.members || []).filter(
+    (m: TeamMember) => m.userId !== userId,
+  );
+  const memberIds: string[] = (data.memberIds || []).filter(
+    (id: string) => id !== userId,
+  );
+
+  const batch = writeBatch(db);
+  batch.update(teamRef, {
+    members,
+    memberIds,
+    "stats.totalMembers": memberIds.length,
+    updatedAt: serverTimestamp(),
+  });
+  batch.delete(doc(db, "teams", teamId, "members", userId));
+  await batch.commit();
+
+  // After leaving the user is no longer a team viewer, so list rules let
+  // them take themselves off the team's lists.
+  await removeUserFromTeamLists(teamId, userId);
 };
 
 export const updateTeamMemberRole = async (

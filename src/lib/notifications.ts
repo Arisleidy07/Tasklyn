@@ -27,6 +27,15 @@ export function removeToast(id: number) {
   toastListeners.forEach((l) => l());
 }
 
+export function clearToasts() {
+  toastQueue = [];
+  toastListeners.forEach((l) => l());
+}
+
+/** Max toasts on screen. The queue never holds more, so what the user sees
+ *  is exactly what exists: closing one never reveals a hidden older one. */
+const MAX_TOASTS = 3;
+
 /**
  * Request notification permission and get FCM token.
  */
@@ -148,7 +157,11 @@ export function playNotificationSound() {
  */
 export function showInAppNotification(title: string, body: string) {
   playNotificationSound();
-  toastQueue.push({ title, body, id: Date.now() + Math.random() });
+  // Same message already on screen: replace it instead of stacking a copy.
+  const rest = toastQueue.filter((t) => !(t.title === title && t.body === body));
+  toastQueue = [...rest, { title, body, id: Date.now() + Math.random() }].slice(
+    -MAX_TOASTS,
+  );
   toastListeners.forEach((l) => l());
 }
 
