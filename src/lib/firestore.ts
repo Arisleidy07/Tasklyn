@@ -783,6 +783,51 @@ export const subscribeToTeamListIds = (
   return () => unsubs.forEach((u) => u());
 };
 
+/**
+ * Live lists of the given teams. Team lists only carry their creator in
+ * memberIds, so the other team members need this query to see them.
+ * Batched in groups of 30 (Firestore "in" limit).
+ */
+export const subscribeToListsOfTeams = (
+  teamIds: string[],
+  callback: (lists: TaskList[]) => void,
+): Unsubscribe => {
+  const chunks = chunkIds(teamIds);
+  if (chunks.length === 0) {
+    callback([]);
+    return () => {};
+  }
+  const perChunk = new Map<number, TaskList[]>();
+  const emit = () => callback([...perChunk.values()].flat());
+  const unsubs = chunks.map((chunk, index) =>
+    onSnapshot(
+      query(listsCollection, where("teamId", "in", chunk)),
+      (snap) => {
+        perChunk.set(
+          index,
+          snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              ...data,
+              id: d.id,
+              createdAt: toDate(data.createdAt),
+              members: dedupeMembers(data.members || []),
+              customNames: data.customNames || {},
+            } as TaskList;
+          }),
+        );
+        emit();
+      },
+      (error) => {
+        console.error("[subscribeToListsOfTeams] Error:", error);
+        perChunk.set(index, []);
+        emit();
+      },
+    ),
+  );
+  return () => unsubs.forEach((u) => u());
+};
+
 /** Live tasks of the given lists (any size; batched in groups of 30). */
 export const subscribeToTasksForLists = (
   listIds: string[],

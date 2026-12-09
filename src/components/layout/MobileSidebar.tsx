@@ -30,6 +30,10 @@ import Avatar from "@/components/ui/Avatar";
 import { useAuthStore } from "@/stores/authStore";
 import { useListStore } from "@/stores/listStore";
 import CreateListModal from "@/components/lists/CreateListModal";
+import SidebarListsToggle, {
+  activeListIdFrom,
+  visibleSidebarLists,
+} from "./SidebarListsToggle";
 import { cn } from "@/lib/utils";
 
 export default function MobileSidebar() {
@@ -43,12 +47,16 @@ export default function MobileSidebar() {
   const lists = useListStore((s) => s.lists);
   const unreadCount = useNotificationStore((s) => s.unreadCount);
   const [showCreateModal, setShowCreateModal] = React.useState(false);
+  const [showAllLists, setShowAllLists] = React.useState(false);
 
   if (!user) return null;
 
-  const allLists = lists.filter((l) =>
-    l.members.some((m) => m.userId === user.id),
-  );
+  // Every list the user can open (own, shared and their teams' lists).
+  const {
+    sorted: allLists,
+    visible: visibleLists,
+    hiddenCount: hiddenListCount,
+  } = visibleSidebarLists(lists, showAllLists, activeListIdFrom(pathname));
 
   const isActive = (href: string) => {
     if (href === "/dashboard") {
@@ -208,7 +216,7 @@ export default function MobileSidebar() {
                       Nueva
                     </button>
                   </div>
-                  {allLists.slice(0, 6).map((list) => {
+                  {visibleLists.map((list) => {
                     const active = pathname === `/lists/${list.id}`;
                     return (
                       <Link
@@ -256,6 +264,12 @@ export default function MobileSidebar() {
                       </Link>
                     );
                   })}
+                  <SidebarListsToggle
+                    expanded={showAllLists}
+                    hiddenCount={hiddenListCount}
+                    total={allLists.length}
+                    onToggle={() => setShowAllLists((v) => !v)}
+                  />
                   {allLists.length === 0 && (
                     <p
                       className="px-3 py-2 text-xs"

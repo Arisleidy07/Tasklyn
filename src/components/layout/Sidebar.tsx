@@ -34,6 +34,10 @@ import { useAuthStore } from "@/stores/authStore";
 import { useListStore } from "@/stores/listStore";
 import { useTeamStore } from "@/stores/teamStore";
 import CreateListModal from "@/components/lists/CreateListModal";
+import SidebarListsToggle, {
+  activeListIdFrom,
+  visibleSidebarLists,
+} from "./SidebarListsToggle";
 import {
   SortableListContainer,
   SortableListItem,
@@ -55,16 +59,17 @@ export default function Sidebar() {
   const toggleSidebar = useUIStore((s) => s.toggleSidebar);
   const theme = useUIStore((s) => s.theme);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showAllLists, setShowAllLists] = useState(false);
   const unreadCount = useNotificationStore((s) => s.unreadCount);
 
   if (!user) return null;
 
-  const allLists = lists.filter((l) =>
-    l.members.some((m) => m.userId === user.id),
-  );
-  const sortedLists = [...allLists].sort(
-    (a, b) => (a.order ?? 0) - (b.order ?? 0),
-  );
+  // Every list the user can open (own, shared and their teams' lists).
+  const {
+    sorted: sortedLists,
+    visible: visibleLists,
+    hiddenCount: hiddenListCount,
+  } = visibleSidebarLists(lists, showAllLists, activeListIdFrom(pathname));
 
   const isActive = (href: string) => {
     if (href === "/dashboard") {
@@ -412,7 +417,7 @@ export default function Sidebar() {
                             color: active ? "#ffffff" : "var(--text-secondary)",
                           }}
                         >
-                          {allLists.length}
+                          {sortedLists.length}
                         </span>
                       </>
                     )}
@@ -457,10 +462,15 @@ export default function Sidebar() {
                 Listas
               </p>
               <SortableListContainer
-                lists={sortedLists.slice(0, 8)}
-                onReorder={(newOrder) =>
-                  reorderLists(newOrder.map((l) => l.id))
-                }
+                lists={visibleLists}
+                onReorder={(newOrder) => {
+                  // Keep the lists that are not shown after the reordered ones
+                  const moved = newOrder.map((l) => l.id);
+                  const rest = sortedLists
+                    .map((l) => l.id)
+                    .filter((id) => !moved.includes(id));
+                  void reorderLists([...moved, ...rest]);
+                }}
               >
                 {(list, index, total, moveUp, moveDown) => {
                   const active = pathname === `/lists/${list.id}`;
@@ -520,6 +530,12 @@ export default function Sidebar() {
                   );
                 }}
               </SortableListContainer>
+              <SidebarListsToggle
+                expanded={showAllLists}
+                hiddenCount={hiddenListCount}
+                total={sortedLists.length}
+                onToggle={() => setShowAllLists((v) => !v)}
+              />
             </div>
           )}
 

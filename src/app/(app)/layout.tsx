@@ -35,6 +35,16 @@ export default function AuthenticatedLayout({
     }
   }, [isAuthenticated, isAuthReady, router]);
 
+  // Lists of every team the user belongs to (team members are not in a
+  // team list's memberIds, so the member query alone misses them).
+  const teamIdsKey = useTeamStore((s) =>
+    s.teams.map((t) => t.id).sort().join(","),
+  );
+  useEffect(() => {
+    if (!user?.id) return;
+    useListStore.getState().syncTeamLists(teamIdsKey ? teamIdsKey.split(",") : []);
+  }, [user?.id, teamIdsKey]);
+
   // Subscribe to lists when user is authenticated
   useEffect(() => {
     if (user?.id) {

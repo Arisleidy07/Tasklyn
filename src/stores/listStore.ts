@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import {
   subscribeToUserLists,
+  subscribeToListsOfTeams,
   getUserLists as getUserListsFromDb,
   createList as createListInDb,
   updateList as updateListInDb,
@@ -67,9 +68,50 @@ interface ListState {
   getDisplayName: (listId: string, userId: string, fallback: string) => string;
   isMember: (listId: string, userId: string) => boolean;
   subscribeToLists: (userId: string) => void;
+  /** Also load every list of these teams (the user's teams). */
+  syncTeamLists: (teamIds: string[]) => void;
   unsubscribeFromLists: () => void;
   refreshLists: (userId: string) => Promise<void>;
   reorderLists: (orderedIds: string[]) => Promise<void>;
+}
+
+// Two live sources merged into `lists`: lists where the user is a member
+// (memberIds) and every list of the user's teams (team members are not in a
+// team list's memberIds). Deduplicated by id; member copy wins.
+let memberLists: TaskList[] = [];
+let teamLists: TaskList[] = [];
+let teamListsUnsub: Unsubscribe | null = null;
+let teamListsKey = "";
+let memberListsLoaded = false;
+
+type StoreGet = () => ListState;
+type StoreSet = (partial: Partial<ListState>) => void;
+
+function commitLists(get: StoreGet, set: StoreSet) {
+  const byId = new Map<string, TaskList>();
+  teamLists.forEach((l) => byId.set(l.id, l));
+  memberLists.forEach((l) => byId.set(l.id, l));
+  const incoming = [...byId.values()];
+  // Structural sharing: keep the previous object for lists whose data did
+  // not change, so components keyed on them don't re-render on every
+  // snapshot (metadata/cache → server confirmations fire several times).
+  const prev = get().lists;
+  const prevById = new Map(prev.map((l) => [l.id, l]));
+  let changed = incoming.length !== prev.length;
+  const lists = incoming.map((list, i) => {
+    const old = prevById.get(list.id);
+    if (old && JSON.stringify(old) === JSON.stringify(list)) {
+      if (prev[i] !== old) changed = true;
+      return old;
+    }
+    changed = true;
+    return list;
+  });
+  if (!memberListsLoaded) {
+    if (changed) set({ lists });
+    return;
+  }
+  if (changed || get().isLoading) set({ lists, isLoading: false });
 }
 
 export const useListStore = create<ListState>((set, get) => ({
@@ -82,13 +124,11 @@ export const useListStore = create<ListState>((set, get) => ({
 
   getList: (id) => get().lists.find((l) => l.id === id),
 
-  getUserLists: (userId) =>
-    get().lists.filter((l) => l.members.some((m) => m.userId === userId)),
+  // The store only holds lists the user can open (member lists + lists of
+  // their teams), so nothing is filtered out by the members array.
+  getUserLists: () => get().lists,
 
-  getListsWithoutTeam: (userId) =>
-    get().lists.filter(
-      (l) => !l.teamId && l.members.some((m) => m.userId === userId),
-    ),
+  getListsWithoutTeam: () => get().lists.filter((l) => !l.teamId),
 
   getSharedLists: (userId) =>
     get().lists.filter(
@@ -180,41 +220,44 @@ export const useListStore = create<ListState>((set, get) => ({
   subscribeToLists: (userId) => {
     // Unsubscribe from existing listener
     get().unsubscribe?.();
-
+    memberLists = [];
+    memberListsLoaded = false;
     set({ isLoading: true });
 
     const unsubscribe = subscribeToUserLists(userId, (incoming) => {
-      // Structural sharing: keep the previous object for lists whose data did
-      // not change, so components keyed on them don't re-render on every
-      // snapshot (metadata/cache → server confirmations fire several times).
-      const prev = get().lists;
-      const prevById = new Map(prev.map((l) => [l.id, l]));
-      const prevJson = new Map<string, string>();
-      let changed = incoming.length !== prev.length;
-      const lists = incoming.map((list, i) => {
-        const old = prevById.get(list.id);
-        if (old) {
-          let oldJson = prevJson.get(list.id);
-          if (oldJson === undefined) {
-            oldJson = JSON.stringify(old);
-            prevJson.set(list.id, oldJson);
-          }
-          if (oldJson === JSON.stringify(list)) {
-            if (prev[i] !== old) changed = true;
-            return old;
-          }
-        }
-        changed = true;
-        return list;
-      });
-      if (changed || get().isLoading) set({ lists, isLoading: false });
+      memberLists = incoming;
+      memberListsLoaded = true;
+      commitLists(get, set);
     });
 
     set({ unsubscribe });
   },
 
+  syncTeamLists: (teamIds) => {
+    const key = [...new Set(teamIds)].sort().join(",");
+    if (key === teamListsKey) return;
+    teamListsKey = key;
+    teamListsUnsub?.();
+    teamListsUnsub = null;
+    teamLists = [];
+    if (!key) {
+      commitLists(get, set);
+      return;
+    }
+    teamListsUnsub = subscribeToListsOfTeams(key.split(","), (incoming) => {
+      teamLists = incoming;
+      commitLists(get, set);
+    });
+  },
+
   unsubscribeFromLists: () => {
     get().unsubscribe?.();
+    teamListsUnsub?.();
+    teamListsUnsub = null;
+    teamListsKey = "";
+    memberLists = [];
+    memberListsLoaded = false;
+    teamLists = [];
     set({ unsubscribe: null, lists: [] });
   },
 
@@ -232,10 +275,13 @@ export const useListStore = create<ListState>((set, get) => ({
       const rest = state.lists.filter((l) => !orderedIds.includes(l.id));
       return { lists: [...reordered, ...rest] };
     });
-    // Persist to Firestore
-    await reorderListsInDb(
-      orderedIds.map((id, index) => ({ id, order: index * 1000 })),
-    );
+    // Persist only lists the user is a member of; a team list created by
+    // someone else may be read-only for them and would fail the batch.
+    const own = new Set(memberLists.map((l) => l.id));
+    const updates = orderedIds
+      .map((id, index) => ({ id, order: index * 1000 }))
+      .filter((u) => own.has(u.id));
+    if (updates.length) await reorderListsInDb(updates);
   },
 
   refreshLists: async (userId) => {
@@ -244,7 +290,9 @@ export const useListStore = create<ListState>((set, get) => ({
     try {
       const lists = await getUserListsFromDb(userId);
       debugLog("[listStore] Refreshed lists:", lists.length);
-      set({ lists, isLoading: false });
+      memberLists = lists;
+      memberListsLoaded = true;
+      commitLists(get, set); // keeps the team lists
     } catch (error) {
       console.error("[listStore] Error refreshing lists:", error);
       set({ isLoading: false });
