@@ -7,6 +7,9 @@ import { useReportStore } from "@/stores/reportStore";
 import { useListStore } from "@/stores/listStore";
 import { useTeamStore } from "@/stores/teamStore";
 import {
+  UploadController,
+  isUploadCancelled,
+  runUploadQueue,
   uploadReportEvidence,
   type ReportEvidenceUploadResult,
 } from "@/lib/storage";
@@ -100,6 +103,8 @@ interface PendingFile {
   file: File;
   progress: number;
   uploading?: boolean;
+  paused?: boolean;
+  canceled?: boolean;
   error?: string;
   evidence?: ReportEvidence; // set once uploaded to Storage
 }
@@ -194,6 +199,7 @@ export default function CreateReportForm({
   // ---- Multi-file state ----
   const [locationPhotos, setLocationPhotos] = useState<PendingFile[]>([]);
   const [workFiles, setWorkFiles] = useState<PendingFile[]>([]);
+  const uploadControllers = useRef(new Map<string, UploadController>());
 
   // ---- Task picker state ----
   const [showTaskPicker, setShowTaskPicker] = useState(false);
@@ -253,11 +259,19 @@ export default function CreateReportForm({
   // ---- File helpers ----
   const makePendingFiles = (files: FileList | File[] | null, kind: "photo" | "work") => {
     if (!files?.length) return;
-    const items: PendingFile[] = Array.from(files).map((file) => ({
-      id: genFileId(),
-      file,
-      progress: 0,
-    }));
+    // Skip files already selected (same name, size and date)
+    const key = (f: File) => `${f.name}|${f.size}|${f.lastModified}`;
+    const existing = new Set(
+      (kind === "photo" ? locationPhotos : workFiles).map((p) => key(p.file)),
+    );
+    const items: PendingFile[] = [];
+    Array.from(files).forEach((file) => {
+      const k = key(file);
+      if (existing.has(k)) return;
+      existing.add(k);
+      items.push({ id: genFileId(), file, progress: 0 });
+    });
+    if (!items.length) return;
     if (kind === "photo") {
       setLocationPhotos((prev) => [...prev, ...items]);
       setValidationErrors((v) => ({ ...v, locationPhotos: "" }));
@@ -266,6 +280,22 @@ export default function CreateReportForm({
       setValidationErrors((v) => ({ ...v, workEvidence: "" }));
     }
   };
+
+  const setFileState = (id: string, update: Partial<PendingFile>) => {
+    const apply = (list: PendingFile[]) =>
+      list.map((f) => (f.id === id ? { ...f, ...update } : f));
+    setLocationPhotos(apply);
+    setWorkFiles(apply);
+  };
+  const pauseFile = (id: string) => {
+    uploadControllers.current.get(id)?.pause();
+    setFileState(id, { paused: true });
+  };
+  const resumeFile = (id: string) => {
+    uploadControllers.current.get(id)?.resume();
+    setFileState(id, { paused: false });
+  };
+  const cancelFile = (id: string) => uploadControllers.current.get(id)?.cancel();
 
   const removePendingFile = (kind: "photo" | "work", id: string) => {
     if (kind === "photo") setLocationPhotos((prev) => prev.filter((f) => f.id !== id));
@@ -502,43 +532,67 @@ export default function CreateReportForm({
       const uploaded = new Map<string, ReportEvidence>();
       const failures: Array<{ name: string; message: string }> = [];
 
-      for (const { item, kind, type } of allFiles) {
-        if (item.evidence) {
-          uploaded.set(item.id, item.evidence); // done on a previous attempt
-          continue;
-        }
-        patch(kind, item.id, { uploading: true, progress: 0, error: undefined });
-        try {
-          const up: ReportEvidenceUploadResult = await uploadReportEvidence(
-            reportId,
-            type,
-            item.file,
-            (p) => patch(kind, item.id, { progress: p }),
-          );
-          const evidence: ReportEvidence = {
-            id: `${type}-${item.id}`,
-            type,
-            url: up.url,
-            storagePath: up.storagePath,
-            fileName: up.fileName,
-            fileType: up.fileType,
-            fileSize: up.fileSize,
-            uploadedAt: new Date().toISOString(),
-          };
-          uploaded.set(item.id, evidence);
-          patch(kind, item.id, { uploading: false, progress: 100, evidence });
-        } catch (err) {
-          const isPhoto = item.file.type.startsWith("image/");
-          const message =
-            err instanceof Error && err.message
-              ? err.message
-              : isPhoto
-                ? "No se pudo subir esta fotografía. Inténtalo nuevamente."
-                : "No se pudo subir este archivo. Inténtalo nuevamente.";
-          failures.push({ name: item.file.name, message });
-          patch(kind, item.id, { uploading: false, error: message });
-        }
-      }
+      allFiles.forEach(({ item }) => {
+        if (item.evidence) uploaded.set(item.id, item.evidence); // done on a previous attempt
+      });
+      // Up to 3 files at a time; each can be paused or cancelled.
+      await runUploadQueue(
+        allFiles.filter(({ item }) => !item.evidence),
+        3,
+        async ({ item, kind, type }) => {
+          const controller = new UploadController();
+          uploadControllers.current.set(item.id, controller);
+          patch(kind, item.id, {
+            uploading: true,
+            paused: false,
+            canceled: false,
+            progress: 0,
+            error: undefined,
+          });
+          try {
+            const up: ReportEvidenceUploadResult = await uploadReportEvidence(
+              reportId,
+              type,
+              item.file,
+              (p) => patch(kind, item.id, { progress: p }),
+              controller,
+            );
+            const evidence: ReportEvidence = {
+              id: `${type}-${item.id}`,
+              type,
+              url: up.url,
+              storagePath: up.storagePath,
+              fileName: up.fileName,
+              fileType: up.fileType,
+              fileSize: up.fileSize,
+              ...(up.thumbUrl ? { thumbUrl: up.thumbUrl, thumbStoragePath: up.thumbStoragePath } : {}),
+              ...(up.previewUrl
+                ? { previewUrl: up.previewUrl, previewStoragePath: up.previewStoragePath }
+                : {}),
+              uploadedAt: new Date().toISOString(),
+            };
+            uploaded.set(item.id, evidence);
+            patch(kind, item.id, { uploading: false, paused: false, progress: 100, evidence });
+          } catch (err) {
+            if (isUploadCancelled(err)) {
+              failures.push({ name: item.file.name, message: "Subida cancelada." });
+              patch(kind, item.id, { uploading: false, paused: false, canceled: true, progress: 0 });
+              return;
+            }
+            const isPhoto = item.file.type.startsWith("image/");
+            const message =
+              err instanceof Error && err.message
+                ? err.message
+                : isPhoto
+                  ? "No se pudo subir esta fotografía. Inténtalo nuevamente."
+                  : "No se pudo subir este archivo. Inténtalo nuevamente.";
+            failures.push({ name: item.file.name, message });
+            patch(kind, item.id, { uploading: false, paused: false, error: message });
+          } finally {
+            uploadControllers.current.delete(item.id);
+          }
+        },
+      );
 
       // 3) Persist the evidence that IS uploaded (keeps progress on retry)
       const evidences = allFiles
@@ -631,12 +685,16 @@ export default function CreateReportForm({
       status: f.evidence
         ? "done"
         : f.uploading
-          ? "uploading"
-          : f.error
-            ? "error"
-            : isSubmitting || submittedReportIdRef.current
-              ? "pending"
-              : undefined,
+          ? f.paused
+            ? "paused"
+            : "uploading"
+          : f.canceled
+            ? "canceled"
+            : f.error
+              ? "error"
+              : isSubmitting || submittedReportIdRef.current
+                ? "pending"
+                : undefined,
     }));
 
   // ---- Small presentational helpers (keep markup compact) ----
@@ -802,9 +860,11 @@ export default function CreateReportForm({
           <div className="mt-2.5">
             <PendingFilesGrid
               items={toGridItems(files)}
-              onRemove={(id) => removePendingFile(kind, id)}
-              onRetry={() => void handleSubmit()}
-              disabled={isSubmitting}
+              onRemove={isSubmitting ? undefined : (id) => removePendingFile(kind, id)}
+              onRetry={isSubmitting ? undefined : () => void handleSubmit()}
+              onPause={pauseFile}
+              onResume={resumeFile}
+              onCancel={cancelFile}
               columnsClassName="grid-cols-3 sm:grid-cols-5"
             />
           </div>

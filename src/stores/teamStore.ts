@@ -15,6 +15,7 @@ import {
   addTeamMember,
   removeTeamMember,
   leaveTeam,
+  transferTeamOwnership,
   updateTeamMemberRole,
   subscribeToUserTeams,
   subscribeToTeamMembers,
@@ -74,6 +75,7 @@ interface TeamState {
   ) => Promise<void>;
   removeTeamMember: (teamId: string, userId: string) => Promise<void>;
   leaveTeam: (teamId: string, userId: string) => Promise<void>;
+  transferOwnership: (teamId: string, currentOwnerId: string, newOwnerId: string) => Promise<void>;
   updateTeamMemberRole: (
     teamId: string,
     userId: string,
@@ -301,6 +303,10 @@ export const useTeamStore = create<TeamState>()(
           currentTeam:
             state.currentTeam?.id === teamId ? null : state.currentTeam,
         }));
+      },
+
+      transferOwnership: async (teamId, currentOwnerId, newOwnerId) => {
+        await transferTeamOwnership(teamId, currentOwnerId, newOwnerId);
       },
 
       updateTeamMemberRole: async (

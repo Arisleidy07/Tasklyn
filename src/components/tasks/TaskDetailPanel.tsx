@@ -26,6 +26,11 @@ import { useAuthStore } from "@/stores/authStore";
 import { canEditTask, canDeleteTask, canArchiveTask } from "@/lib/permissions";
 import FilePickerButtons from "@/components/attachments/FilePickerButtons";
 import UploadErrorDialog, { type UploadFailure } from "@/components/ui/UploadErrorDialog";
+import {
+  UploadController,
+  isUploadCancelled,
+  runUploadQueue,
+} from "@/lib/storage";
 import PendingFilesGrid, {
   pendingFileId,
   revokeObjectUrlFor,
@@ -461,10 +466,18 @@ export default function TaskDetailPanel({
   const [toast, setToast] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<TaskAttachment[]>([]);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
-  const [isUploading, setIsUploading] = useState(false);
+  const [attachmentToDelete, setAttachmentToDelete] = useState<TaskAttachment | null>(null);
+  const [deletingAttachment, setDeletingAttachment] = useState(false);
   const [uploadFailures, setUploadFailures] = useState<UploadFailure[]>([]);
   const [pendingFiles, setPendingFiles] = useState<PendingFileItem[]>([]);
   const pendingFilesRef = useRef<PendingFileItem[]>([]);
+  const uploadControllers = useRef(new Map<string, UploadController>());
+  const isUploading = pendingFiles.some(
+    (f) => f.status === "uploading" || f.status === "paused",
+  );
+  const waitingFiles = pendingFiles.filter(
+    (f) => !f.status || f.status === "pending" || f.status === "error" || f.status === "canceled",
+  ).length;
   useEffect(() => {
     pendingFilesRef.current = pendingFiles;
   }, [pendingFiles]);
@@ -983,10 +996,21 @@ export default function TaskDetailPanel({
 
   // Attachment handlers — files are previewed first, then saved.
   const addPendingFiles = (files: File[]) => {
-    setPendingFiles((prev) => [
-      ...prev,
-      ...files.map((file) => ({ id: pendingFileId(), file, status: "pending" as const })),
-    ]);
+    setPendingFiles((prev) => {
+      // Skip files already selected (same name, size and date)
+      const key = (f: File) => `${f.name}|${f.size}|${f.lastModified}`;
+      const existing = new Set(prev.map((p) => key(p.file)));
+      const fresh = files.filter((f) => {
+        const k = key(f);
+        if (existing.has(k)) return false;
+        existing.add(k);
+        return true;
+      });
+      return [
+        ...prev,
+        ...fresh.map((file) => ({ id: pendingFileId(), file, status: "pending" as const })),
+      ];
+    });
   };
 
   const removePendingFile = (id: string) => {
@@ -998,52 +1022,94 @@ export default function TaskDetailPanel({
   };
 
   const clearPendingFiles = () => {
+    uploadControllers.current.forEach((c) => c.cancel());
     setPendingFiles((prev) => {
       prev.forEach((f) => revokeObjectUrlFor(f.file));
       return [];
     });
   };
 
-  const uploadPendingFiles = async () => {
-    if (!user || !task || isUploading) return;
-    const queue = pendingFiles.filter((f) => f.status !== "done" && f.status !== "uploading");
-    if (!queue.length) return;
-    setIsUploading(true);
-    const patch = (id: string, data: Partial<PendingFileItem>) =>
-      setPendingFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...data } : f)));
+  const patchPending = (id: string, data: Partial<PendingFileItem>) =>
+    setPendingFiles((prev) => prev.map((f) => (f.id === id ? { ...f, ...data } : f)));
 
-    let ok = 0;
+  const pauseUpload = (id: string) => {
+    uploadControllers.current.get(id)?.pause();
+    patchPending(id, { status: "paused" });
+  };
+  const resumeUpload = (id: string) => {
+    uploadControllers.current.get(id)?.resume();
+    patchPending(id, { status: "uploading" });
+  };
+  const cancelUpload = (id: string) => {
+    uploadControllers.current.get(id)?.cancel();
+  };
+
+  /** Upload the given files (3 at a time); others keep their state. */
+  const uploadItems = async (items: PendingFileItem[]) => {
+    if (!user || !task || !items.length) return;
+    const taskId = task.id;
     setUploadFailures([]);
+    let ok = 0;
+    let canceled = 0;
     const failed: UploadFailure[] = [];
-    for (const item of queue) {
-      patch(item.id, { status: "uploading", progress: 0, error: undefined });
+
+    await runUploadQueue(items, 3, async (item) => {
+      const controller = new UploadController();
+      uploadControllers.current.set(item.id, controller);
+      patchPending(item.id, { status: "uploading", progress: 0, error: undefined });
       try {
         await useTaskStore
           .getState()
-          .addAttachment(task.id, item.file, user.id, user.name, (progress) =>
-            patch(item.id, { progress }),
+          .addAttachment(taskId, item.file, user.id, user.name, (progress) =>
+            setPendingFiles((prev) =>
+              prev.map((f) =>
+                f.id === item.id
+                  ? { ...f, progress, status: controller.paused ? "paused" : "uploading" }
+                  : f,
+              ),
+            ),
+            controller,
           );
         ok++;
         // Saved → leave the preview (it now appears in the task's files)
         revokeObjectUrlFor(item.file);
         setPendingFiles((prev) => prev.filter((f) => f.id !== item.id));
       } catch (error) {
+        if (isUploadCancelled(error)) {
+          canceled++;
+          patchPending(item.id, { status: "canceled", progress: 0, error: undefined });
+          return;
+        }
         const message =
           error instanceof Error ? error.message : "No se pudo subir el archivo.";
         console.error("[uploadPendingFiles]", item.file.name, error);
         failed.push({ name: item.file.name, message });
-        patch(item.id, { status: "error", error: message });
+        patchPending(item.id, { status: "error", error: message });
+      } finally {
+        uploadControllers.current.delete(item.id);
       }
-    }
-    setIsUploading(false);
+    });
 
     if (failed.length === 0) {
-      showToast(ok === 1 ? "Archivo guardado" : `${ok} archivos guardados`);
+      if (ok > 0) showToast(ok === 1 ? "Archivo guardado" : `${ok} archivos guardados`);
+      else if (canceled > 0) showToast(canceled === 1 ? "Subida cancelada" : "Subidas canceladas");
     } else {
       // Full error text in a modal (never over the previews); files stay selected
-      if (ok > 0) showToast(`${ok} de ${queue.length} archivos guardados`);
+      if (ok > 0) showToast(`${ok} de ${items.length} archivos guardados`);
       setUploadFailures(failed);
     }
+  };
+
+  const uploadPendingFiles = () =>
+    uploadItems(
+      pendingFilesRef.current.filter(
+        (f) => f.status !== "done" && f.status !== "uploading" && f.status !== "paused",
+      ),
+    );
+
+  const retryPendingFile = (id: string) => {
+    const item = pendingFilesRef.current.find((f) => f.id === id);
+    if (item) void uploadItems([item]);
   };
 
   // Helper to get file category
@@ -1060,8 +1126,8 @@ export default function TaskDetailPanel({
     return (bytes / (1024 * 1024)).toFixed(1) + " MB";
   };
 
-  const handleDeleteAttachment = async (attachment: TaskAttachment) => {
-    if (!task || !user) return;
+  const handleDeleteAttachment = async (attachment: TaskAttachment): Promise<boolean> => {
+    if (!task || !user) return false;
 
     try {
       await useTaskStore
@@ -1072,8 +1138,10 @@ export default function TaskDetailPanel({
           attachment.storagePath,
           attachment.thumbStoragePath,
           attachment.uploadedBy === user.id ? undefined : user.id,
+          attachment.previewStoragePath,
         );
       showToast("Archivo eliminado");
+      return true;
     } catch (error) {
       console.error("[handleDeleteAttachment] Failed to delete:", error);
       const code = (error as { code?: string })?.code || "";
@@ -1082,7 +1150,16 @@ export default function TaskDetailPanel({
           ? "No tienes permiso para eliminar este archivo"
           : "No se pudo eliminar el archivo. Inténtalo nuevamente.",
       );
+      return false;
     }
+  };
+
+  const confirmDeleteAttachment = async () => {
+    if (!attachmentToDelete) return;
+    setDeletingAttachment(true);
+    await handleDeleteAttachment(attachmentToDelete);
+    setDeletingAttachment(false);
+    setAttachmentToDelete(null);
   };
 
   // Full-screen viewer over all attachments (images → videos → files)
@@ -1097,7 +1174,19 @@ export default function TaskDetailPanel({
     type: a.type,
     category: a.category,
     thumbUrl: a.thumbUrl,
+    previewUrl: a.previewUrl,
+    size: a.size,
+    createdAt: a.createdAt,
+    uploadedByName: a.uploadedByName,
+    canDelete: canEdit,
   }));
+
+  const deleteFromViewer = async (item: ViewerItem) => {
+    const attachment = attachments.find((a) => a.id === item.id);
+    if (!attachment || !(await handleDeleteAttachment(attachment))) {
+      throw new Error("delete failed");
+    }
+  };
   const openViewer = (id: string) =>
     setViewerIndex(Math.max(0, viewerItems.findIndex((v) => v.id === id)));
 
@@ -1603,28 +1692,39 @@ export default function TaskDetailPanel({
   const attachmentsBlock = (canEdit || attachments.length > 0) && (
     <Block icon={<Paperclip size={15} />} label="Archivos adjuntos" count={attachments.length}>
       <div className="space-y-3">
-        {canEdit && <FilePickerButtons onFiles={addPendingFiles} busy={isUploading} heightClassName="h-11" />}
+        {canEdit && <FilePickerButtons onFiles={addPendingFiles} heightClassName="h-11" />}
 
         {canEdit && pendingFiles.length > 0 && (
           <div className="tl-card p-3 space-y-3" style={{ backgroundColor: "var(--bg-secondary)", boxShadow: "none" }}>
             <PendingFilesGrid
               items={pendingFiles}
-              onRemove={isUploading ? undefined : removePendingFile}
-              onRetry={isUploading ? undefined : () => void uploadPendingFiles()}
-              disabled={isUploading}
+              onRemove={removePendingFile}
+              onRetry={retryPendingFile}
+              onPause={pauseUpload}
+              onResume={resumeUpload}
+              onCancel={cancelUpload}
               columnsClassName="grid-cols-3 sm:grid-cols-4"
             />
             <div className="flex items-center justify-end gap-2">
-              <button type="button" onClick={clearPendingFiles} disabled={isUploading} className="tl-btn tl-btn-ghost">
-                Cancelar
+              <button type="button" onClick={clearPendingFiles} className="tl-btn tl-btn-ghost">
+                {isUploading ? "Cancelar todo" : "Cancelar"}
               </button>
-              <button type="button" onClick={() => void uploadPendingFiles()} disabled={isUploading} className="tl-btn tl-btn-primary">
-                {isUploading && <Loader2 size={14} className="animate-spin" />}
-                {isUploading
-                  ? "Subiendo…"
-                  : pendingFiles.some((f) => f.status === "error")
+              <button
+                type="button"
+                onClick={() => void uploadPendingFiles()}
+                disabled={waitingFiles === 0}
+                className="tl-btn tl-btn-primary"
+              >
+                {waitingFiles === 0 && pendingFiles.some((f) => f.status === "uploading") && (
+                  <Loader2 size={14} className="animate-spin" />
+                )}
+                {waitingFiles === 0
+                  ? pendingFiles.every((f) => f.status === "paused")
+                    ? "En pausa"
+                    : "Subiendo…"
+                  : pendingFiles.some((f) => f.status === "error" || f.status === "canceled")
                     ? "Reintentar"
-                    : `Guardar ${pendingFiles.length} ${pendingFiles.length === 1 ? "archivo" : "archivos"}`}
+                    : `Guardar ${waitingFiles} ${waitingFiles === 1 ? "archivo" : "archivos"}`}
               </button>
             </div>
           </div>
@@ -1652,7 +1752,7 @@ export default function TaskDetailPanel({
                 {canEdit && (
                   <button
                     type="button"
-                    onClick={() => handleDeleteAttachment(img)}
+                    onClick={() => setAttachmentToDelete(img)}
                     aria-label={`Eliminar ${img.name}`}
                     className="absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center transition-opacity bg-black/60 text-white hover:bg-black/80 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus:opacity-100"
                   >
@@ -1683,7 +1783,7 @@ export default function TaskDetailPanel({
                 {canEdit && (
                   <button
                     type="button"
-                    onClick={() => handleDeleteAttachment(vid)}
+                    onClick={() => setAttachmentToDelete(vid)}
                     aria-label={`Eliminar ${vid.name}`}
                     className="absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center bg-black/60 text-white hover:bg-black/80"
                   >
@@ -1714,7 +1814,7 @@ export default function TaskDetailPanel({
                 <a href={file.url} download={file.name} className="tl-icon-btn tl-icon-btn-sm" title="Descargar" aria-label="Descargar">
                   <Download size={14} />
                 </a>
-                {canEdit && <IconButton icon={<X size={14} />} title="Eliminar" onClick={() => handleDeleteAttachment(file)} danger />}
+                {canEdit && <IconButton icon={<X size={14} />} title="Eliminar" onClick={() => setAttachmentToDelete(file)} danger />}
               </div>
             ))}
           </div>
@@ -2127,6 +2227,20 @@ export default function TaskDetailPanel({
             items={viewerItems}
             index={viewerIndex ?? 0}
             onClose={() => setViewerIndex(null)}
+            onDelete={canEdit ? deleteFromViewer : undefined}
+          />
+
+          <ConfirmDeleteDialog
+            isOpen={attachmentToDelete !== null}
+            onClose={() => !deletingAttachment && setAttachmentToDelete(null)}
+            onConfirm={confirmDeleteAttachment}
+            loading={deletingAttachment}
+            title="Eliminar archivo"
+            message={
+              <>
+                ¿Eliminar &quot;{attachmentToDelete?.name}&quot;? Esta acción no se puede deshacer.
+              </>
+            }
           />
 
           <ReminderPicker

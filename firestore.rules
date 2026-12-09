@@ -123,6 +123,7 @@ service cloud.firestore {
       let t = safeDoc(/databases/$(database)/documents/tasks/$(taskId));
       return t.size() > 0 && (
         t.get('createdBy', '') == uid() ||
+        t.get('assignedTo', '') == uid() ||
         safeIsListMemberOrTeam(t.get('listId', null)) ||
         safeIsTeamMember(t.get('teamId', null))
       );
@@ -142,15 +143,31 @@ service cloud.firestore {
         invitation.acceptedBy == uid();
     }
 
+    // The invitee may only append THEMSELF (last element) with the role the
+    // invitation grants. Name, owner, other members and roles stay intact.
+    function appendsOnlySelf(invitedRole) {
+      let before = resource.data.get('members', []);
+      let after = request.resource.data.get('members', []);
+      return after is list &&
+        after.size() == before.size() + 1 &&
+        after[0:before.size()] == before &&
+        after[before.size()].userId == uid() &&
+        after[before.size()].role == invitedRole;
+    }
+
     function isAcceptingListInvitation(listId) {
+      let invitation = getAfter(/databases/$(database)/documents/invitations/$(request.resource.data.lastProcessedInvitationId)).data;
       return isAuth() &&
         !isListMember() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "members", "memberIds", "type", "lastProcessedInvitationId", "updatedAt"
+        ]) &&
+        request.resource.data.get('type', 'shared') in ['shared', resource.data.get('type', 'shared')] &&
         request.resource.data.memberIds != null &&
-        uid() in request.resource.data.memberIds &&
-        request.resource.data.memberIds.toSet().hasAll(resource.data.memberIds.toSet()) &&
-        request.resource.data.memberIds.toSet().size() == resource.data.memberIds.toSet().size() + 1 &&
+        request.resource.data.memberIds.toSet() == resource.data.get('memberIds', []).toSet().union([uid()].toSet()) &&
         request.resource.data.lastProcessedInvitationId is string &&
-        acceptedInvitation(request.resource.data.lastProcessedInvitationId, "list", listId);
+        acceptedInvitation(request.resource.data.lastProcessedInvitationId, "list", listId) &&
+        appendsOnlySelf(invitation.get('defaultRole', 'viewer'));
     }
 
     function isAcceptingTeamInvitation(teamId) {
@@ -163,13 +180,36 @@ service cloud.firestore {
         request.resource.data.owner == resource.data.owner &&
         request.resource.data.memberIds != null &&
         request.resource.data.memberIds.toSet() == resource.data.get('memberIds', []).toSet().union([uid()].toSet()) &&
-        request.resource.data.members.size() == resource.data.members.size() + 1 &&
         request.resource.data.lastProcessedInvitationId is string &&
         invitation != null &&
+        // Team invitations grant their role; a list invitation joins the
+        // team as a technician ("member").
+        appendsOnlySelf(invitation.type == "team" ? invitation.get('defaultRole', 'member') : "member") &&
         ((invitation.type == "team" && invitation.targetId == teamId) ||
           (invitation.type == "list" && invitation.teamId == teamId)) &&
         invitation.status == "accepted" &&
         invitation.acceptedBy == uid();
+    }
+
+    // ── Subscription capacity (prepared; off until subscriptions launch) ──
+    // entitlements/{ownerId} is written only by the server (billing). While
+    // it does not exist, or has no maxTeamMembers, teams are unlimited.
+    // The check runs on the document AFTER the write, so two invitations
+    // accepted at the same moment cannot both squeeze past the limit
+    // (writes to one document are serialised).
+    function ownerEntitlement(ownerId) {
+      let p = /databases/$(database)/documents/entitlements/$(ownerId);
+      return exists(p) ? get(p).data : {};
+    }
+
+    function withinMemberCapacity() {
+      let e = ownerEntitlement(resource.data.owner);
+      let before = resource.data.get('memberIds', []).size();
+      let after = request.resource.data.get('memberIds', []).size();
+      // memberIds includes the owner, who is never billed as a member
+      return after <= before ||
+        !('maxTeamMembers' in e) ||
+        after <= e.maxTeamMembers + 1;
     }
 
     // A non-owner member removes only themself from the team document
@@ -248,14 +288,23 @@ service cloud.firestore {
       allow read: if isAuth();
       allow create: if isAuth() && uid() == userId &&
         request.resource.data.plan == "free";
+      // Billing fields are server-managed: a user can't change their own
+      // plan or status (get() tolerates docs created without them).
       allow update: if isAuth() && uid() == userId &&
-        request.resource.data.plan == resource.data.plan &&
-        request.resource.data.subscriptionStatus == resource.data.subscriptionStatus;
+        request.resource.data.get('plan', null) == resource.data.get('plan', null) &&
+        request.resource.data.get('subscriptionStatus', null) == resource.data.get('subscriptionStatus', null);
       allow delete: if false;
     }
 
     match /lists/{listId} {
-      allow read: if isAuth();
+      // Only the owner, members and members of the list's team. (Queries by
+      // memberIds array-contains / teamId satisfy this rule per document.)
+      allow read: if isAuth() && (
+        resource.data.get('owner', '') == uid() ||
+        uid() in resource.data.get('memberIds', []) ||
+        (resource.data.get('teamId', null) is string &&
+          safeIsTeamMember(resource.data.get('teamId', null)))
+      );
       allow create: if isAuth() &&
         !isTeamViewerOf(docTeamId(request.resource.data));
       allow update: if isAuth() && !isTeamViewerOf(docTeamId(resource.data)) && (
@@ -271,7 +320,16 @@ service cloud.firestore {
     }
 
     match /tasks/{taskId} {
-      allow read: if isAuth();
+      // Isolation: creator, assignee, members of the task's list (or its
+      // team) and members of the task's team only.
+      allow read: if isAuth() && (
+        resource.data.get('createdBy', '') == uid() ||
+        resource.data.get('assignedTo', '') == uid() ||
+        (resource.data.get('listId', null) is string &&
+          safeIsListMemberOrTeam(resource.data.get('listId', null))) ||
+        (resource.data.get('teamId', null) is string &&
+          safeIsTeamMember(resource.data.get('teamId', null)))
+      );
       allow create: if isAuth() &&
         !isTeamViewerOf(docTeamId(request.resource.data)) &&
         !isViewerInList(docListId(request.resource.data));
@@ -301,15 +359,20 @@ service cloud.firestore {
 
       // Task history subcollection
       match /history/{entryId} {
-        allow read: if isAuth();
-        allow create: if isAuth();
+        allow read: if isAuth() && canAccessTaskFiles(taskId);
+        // Also when the task is created in the same batch by this user
+        allow create: if isAuth() && (
+          canAccessTaskFiles(taskId) ||
+          getAfter(/databases/$(database)/documents/tasks/$(taskId)).data.get('createdBy', '') == uid()
+        );
         allow update, delete: if false;
       }
 
       // Task comments subcollection
       match /comments/{commentId} {
-        allow read: if isAuth();
+        allow read: if isAuth() && canAccessTaskFiles(taskId);
         allow create: if isAuth() &&
+          canAccessTaskFiles(taskId) &&
           request.resource.data.userId == uid() &&
           !isViewerScopedTask(taskId);
         allow update: if isAuth() &&
@@ -412,9 +475,15 @@ service cloud.firestore {
         isTeamAdminOrOwnerOf(teamId)
       );
       allow create: if isAuth() && willBeTeamOwner();
-      allow update: if isAuth() && (
-        isTeamOwnerDirect() ||
-        isTeamAdminOrOwnerOf(teamId) ||
+      // Only the owner (team document) can change `owner` (transfer);
+      // admins manage the team but can never take ownership.
+      allow update: if isAuth() && withinMemberCapacity() && (
+        // Transfer: only to someone who is already a member
+        (isTeamOwnerDirect() &&
+          (request.resource.data.owner == resource.data.owner ||
+            request.resource.data.owner in resource.data.get('memberIds', []))) ||
+        (isTeamAdminOrOwnerOf(teamId) &&
+          request.resource.data.owner == resource.data.owner) ||
         isAcceptingTeamInvitation(teamId) ||
         isLeavingTeam()
       );
@@ -480,7 +549,11 @@ service cloud.firestore {
     }
 
     match /goals/{goalId} {
-      allow read: if isAuth();
+      allow read: if isAuth() && (
+        resource.data.get('createdBy', '') == uid() ||
+        (resource.data.get('teamId', null) is string &&
+          safeIsTeamMember(resource.data.get('teamId', null)))
+      );
       allow create: if isAuth() &&
         !isTeamViewerOf(docTeamId(request.resource.data)) && (
         request.resource.data.createdBy == uid() ||
@@ -520,6 +593,12 @@ service cloud.firestore {
     match /payments/{paymentId} {
       allow read: if isAuth() && resource.data.userId == uid();
       allow create, update, delete: if false;
+    }
+
+    // Capacity granted by billing (server only). The owner can read theirs.
+    match /entitlements/{ownerId} {
+      allow read: if isAuth() && uid() == ownerId;
+      allow write: if false;
     }
 
     match /invoices/{invoiceId} {
@@ -601,9 +680,14 @@ service cloud.firestore {
     match /reports/{reportId} {
       // Read: creator + ANY member of the report's team (technicians must be
       // able to consult team reports, not only admins/owners)
+      // Also anyone who can open the linked task (the task panel query
+      // filters by linkedTaskId, which makes that query provable).
       allow read: if isAuth() && (
-        resource.data.createdBy == uid() ||
-        (resource.data.teamId != null && isTeamMemberOf(resource.data.teamId))
+        (resource.data.get('linkedTaskId', null) is string &&
+          canAccessTaskFiles(resource.data.get('linkedTaskId', null))) ||
+        resource.data.get('createdBy', '') == uid() ||
+        (resource.data.get('teamId', null) is string &&
+          isTeamMemberOf(resource.data.get('teamId', null)))
       );
 
       // Create: authenticated user, own createdBy, declaration confirmed.

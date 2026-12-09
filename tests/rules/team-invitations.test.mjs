@@ -135,7 +135,7 @@ async function accept(name, token, { role } = {}) {
   });
 }
 
-const NAMES = ["owner", "admin", "tech", "outsider", "joiner", "joiner2", "escalator", "late", "decliner", "listGuest"];
+const NAMES = ["owner", "admin", "tech", "outsider", "joiner", "joiner2", "escalator", "late", "decliner", "listGuest", "capOwner", "capA", "capB", "capC"];
 
 before(async () => {
   for (const n of NAMES) await session(n);
@@ -277,6 +277,44 @@ test("an outsider cannot add themselves to a team without a link", async () => {
     await outcome(() =>
       updateDoc(doc(db, "teams", TEAM), { memberIds: arrayUnion(uid) }),
     ),
+    "deny",
+  );
+});
+
+test("an admin cannot take ownership of the team", async () => {
+  const { db } = await session("admin");
+  assert.equal(
+    await outcome(() => updateDoc(doc(db, "teams", TEAM), { owner: uids.admin })),
+    "deny",
+  );
+});
+
+// Subscription capacity (server-granted entitlements). Without an
+// entitlement teams are unlimited (current behaviour).
+test("member capacity: the limit holds, even with simultaneous acceptances", async () => {
+  const CAP = `cap-team-${RUN}`;
+  await seed(`teams/${CAP}`, {
+    name: "Cupo", owner: uids.capOwner,
+    memberIds: [uids.capOwner],
+    members: [{ userId: uids.capOwner, role: "owner" }],
+    settings: { allowInvites: true },
+    stats: { totalMembers: 1 },
+  });
+  await seed(`teams/${CAP}/members/${uids.capOwner}`, { userId: uids.capOwner, role: "owner" });
+  // No entitlement yet → unlimited: A joins
+  const { token: tA } = await createInvite("capOwner", "member", { teamId: CAP });
+  assert.equal(await accept("capA", tA), "allow");
+  // Server grants capacity for 2 members (besides the owner)
+  await seed(`entitlements/${uids.capOwner}`, { plan: "free", maxTeamMembers: 2 });
+  // B and C accept at the same moment: only one fits
+  const { token: tB } = await createInvite("capOwner", "member", { teamId: CAP });
+  const { token: tC } = await createInvite("capOwner", "member", { teamId: CAP });
+  const results = await Promise.all([accept("capB", tB), accept("capC", tC)]);
+  assert.deepEqual([...results].sort(), ["allow", "deny"]);
+  // Owners cannot raise their own capacity
+  const { db } = await session("capOwner");
+  assert.equal(
+    await outcome(() => setDoc(doc(db, "entitlements", uids.capOwner), { maxTeamMembers: 99 })),
     "deny",
   );
 });

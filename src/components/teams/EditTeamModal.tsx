@@ -171,8 +171,8 @@ export default function EditTeamModal({
               Foto del equipo
             </p>
             <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
-              Haz clic en la imagen para cambiarla. Formatos: JPG, PNG. Máximo
-              5MB.
+              Haz clic en la imagen para cambiarla. JPG, PNG o WEBP; se
+              optimiza automáticamente.
             </p>
           </div>
         </div>

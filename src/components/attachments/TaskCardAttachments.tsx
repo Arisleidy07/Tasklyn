@@ -23,14 +23,22 @@ function loadAll(taskId: string, force = false): Promise<TaskAttachment[]> {
   return legacyCache.get(taskId)!;
 }
 
-const toViewer = (a: TaskAttachment | TaskAttachmentPreview): ViewerItem => ({
-  id: a.id,
-  url: a.url,
-  name: a.name,
-  type: a.type,
-  category: a.category,
-  thumbUrl: a.thumbUrl,
-});
+const toViewer = (a: TaskAttachment | TaskAttachmentPreview): ViewerItem => {
+  const full = "storagePath" in a ? (a as TaskAttachment) : null;
+  return {
+    id: a.id,
+    url: a.url,
+    name: a.name,
+    type: a.type,
+    category: a.category,
+    thumbUrl: a.thumbUrl,
+    // Light copy for big photos + details, once the full list is loaded
+    previewUrl: full?.previewUrl,
+    size: full?.size,
+    createdAt: full?.createdAt,
+    uploadedByName: full?.uploadedByName,
+  };
+};
 
 function Thumb({ item }: { item: TaskAttachmentPreview }) {
   const [failed, setFailed] = useState(false);

@@ -6,13 +6,13 @@ import { useAuthStore } from "@/stores/authStore";
 import { useTeamStore } from "@/stores/teamStore";
 import { showToast } from "@/stores/toastStore";
 import ConfirmDeleteDialog from "@/components/ui/ConfirmDeleteDialog";
+import AttachmentViewer, { type ViewerItem } from "@/components/attachments/AttachmentViewer";
 import type { ServiceType, ReportResult, TechnicianReport } from "@/types";
 import {
   ArrowLeft,
   MapPin,
   CheckCircle,
   AlertCircle,
-  X,
   Download,
   Image as ImageIcon,
   Video,
@@ -22,7 +22,7 @@ import {
   Trash2,
   Loader2,
 } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import Button from "@/components/ui/Button";
 import RowMenu from "@/components/ui/RowMenu";
 
@@ -76,7 +76,7 @@ export default function ReportDetail({
 
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [fullscreenImage, setFullscreenImage] = useState<string | null>(null);
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -258,6 +258,24 @@ export default function ReportDetail({
   );
 
   const evidences = report.evidences ?? [];
+  const viewerItems: ViewerItem[] = evidences.map((ev) => ({
+    id: ev.id,
+    url: ev.url,
+    name: ev.fileName,
+    type: ev.fileType,
+    category: ev.fileType?.startsWith("image/")
+      ? "image"
+      : ev.fileType?.startsWith("video/")
+        ? "video"
+        : "file",
+    thumbUrl: ev.thumbUrl,
+    previewUrl: ev.previewUrl,
+    size: ev.fileSize,
+    createdAt: ev.uploadedAt,
+    uploadedByName: report.createdByName,
+  }));
+  const openViewer = (id: string) =>
+    setViewerIndex(Math.max(0, viewerItems.findIndex((v) => v.id === id)));
 
   return (
     <motion.div
@@ -415,11 +433,14 @@ export default function ReportDetail({
 
                     {isImage(evidence.fileType) ? (
                       <div className="relative">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
-                          src={evidence.url}
+                          src={evidence.previewUrl || evidence.url}
                           alt={evidence.fileName}
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-56 object-contain cursor-zoom-in"
-                          onClick={() => setFullscreenImage(evidence.url)}
+                          onClick={() => openViewer(evidence.id)}
                         />
                         <a
                           href={evidence.url}
@@ -438,6 +459,7 @@ export default function ReportDetail({
                     ) : isVideo(evidence.fileType) ? (
                       <video
                         src={evidence.url}
+                        poster={evidence.thumbUrl}
                         controls
                         playsInline
                         preload="metadata"
@@ -630,32 +652,12 @@ export default function ReportDetail({
         </div>
       </div>
 
-      {/* Fullscreen Image Modal */}
-      <AnimatePresence>
-        {fullscreenImage && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4"
-            onClick={() => setFullscreenImage(null)}
-          >
-            <button
-              className="absolute top-4 right-4 p-2 rounded-full transition-colors hover:bg-white/20"
-              style={{ color: "white" }}
-              aria-label="Cerrar"
-            >
-              <X size={24} />
-            </button>
-            <img
-              src={fullscreenImage}
-              alt="Evidencia del reporte"
-              className="max-w-full max-h-full object-contain"
-              onClick={(e) => e.stopPropagation()}
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <AttachmentViewer
+        open={viewerIndex !== null}
+        items={viewerItems}
+        index={viewerIndex ?? 0}
+        onClose={() => setViewerIndex(null)}
+      />
 
       <ConfirmDeleteDialog
         isOpen={showDeleteConfirm}

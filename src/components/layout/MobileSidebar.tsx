@@ -21,7 +21,6 @@ import {
   Trophy,
   Calendar,
   History,
-  Activity,
   Zap,
   Wrench,
 } from "lucide-react";
@@ -61,7 +60,6 @@ export default function MobileSidebar() {
   const mainNav = [
     { name: "Inicio", href: "/", icon: Home },
     { name: "Panel de control", href: "/dashboard", icon: LayoutDashboard },
-    { name: "Actividad", href: "/activity", icon: Activity },
     { name: "Equipos", href: "/teams", icon: Users },
     { name: "Panel de Equipo", href: "/team-dashboard", icon: BarChart3 },
     { name: "Ranking", href: "/ranking", icon: Trophy },

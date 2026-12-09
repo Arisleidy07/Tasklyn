@@ -34,6 +34,7 @@ import {
   connectStorageEmulator,
   ref,
   uploadBytes,
+  uploadBytesResumable,
   getBytes,
   deleteObject,
 } from "firebase/storage";
@@ -93,10 +94,10 @@ async function session(name) {
   return sessions[name];
 }
 
-async function upload(name, path, type = "image/jpeg") {
+async function upload(name, path, type = "image/jpeg", data = new Uint8Array([1, 2, 3, 4])) {
   const { storage } = await session(name);
   try {
-    await uploadBytes(ref(storage, path), new Uint8Array([1, 2, 3, 4]), { contentType: type });
+    await uploadBytes(ref(storage, path), data, { contentType: type });
     return "allow";
   } catch (e) {
     if (e.code === "storage/unauthorized") return "deny";
@@ -144,6 +145,22 @@ async function writeAttachmentMeta(name, taskId) {
 const NAMES = ["owner", "member", "legacyMember", "viewer", "outsider", "listGuest"];
 
 before(async () => {
+  // Fixed ids: drop placeholders left by a previous run so reruns against
+  // already-running emulators start clean.
+  const stale = [
+    "teamTask/attachments/pending1",
+    "teamTask/attachments/spoof",
+    ...["member", "owner", "viewer", "outsider"].flatMap((n) => [
+      `teamTask/attachments/m-${n}`,
+      `personalTask/attachments/m-${n}`,
+    ]),
+  ];
+  for (const path of stale) {
+    await fetch(
+      `http://${FS_HOST}/v1/projects/${PROJECT}/databases/(default)/documents/tasks/${path}`,
+      { method: "DELETE", headers: { Authorization: "Bearer owner" } },
+    );
+  }
   for (const n of NAMES) await session(n);
   const { owner, member, legacyMember, viewer, outsider, listGuest } = uids;
 
@@ -347,6 +364,37 @@ test("reportes: creador sube, equipo lee, ajeno no", async () => {
   assert.equal(await read("member", "reports/rPersonal/location_photo/a.jpg"), "deny");
   // Report that does not exist yet
   assert.equal(await upload("member", "reports/nope/location_photo/a.jpg"), "deny");
+});
+
+// Same call the app makes (chunked, resumable upload).
+async function uploadResumable(name, path, type, data) {
+  const { storage } = await session(name);
+  try {
+    await uploadBytesResumable(ref(storage, path), data, { contentType: type });
+    return "allow";
+  } catch (e) {
+    if (e.code === "storage/unauthorized") return "deny";
+    throw e;
+  }
+}
+
+test("sin límite artificial de tamaño: adjunto de tarea de 210 MB (antes el tope era 200 MB)", async () => {
+  const { db } = await session("member");
+  const id = `att-big-${Math.random().toString(36).slice(2, 7)}`;
+  await setDoc(doc(db, "tasks", "teamTask", "attachments", id), {
+    name: "big.mp4", type: "video/mp4", size: 210 * 1024 * 1024, category: "video",
+    url: "", storagePath: "", status: "uploading", uploadedBy: uids.member,
+  });
+  const big = new Uint8Array(210 * 1024 * 1024);
+  assert.equal(
+    await uploadResumable("member", `tasks/teamTask/attachments/${id}/big.mp4`, "video/mp4", big),
+    "allow",
+  );
+  // Size never replaces permissions: another user's metadata doc is no pass
+  assert.equal(
+    await uploadResumable("owner", `tasks/teamTask/attachments/${id}/other.mp4`, "video/mp4", big),
+    "deny",
+  );
 });
 
 // ---- Forms ----

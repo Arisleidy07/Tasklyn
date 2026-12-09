@@ -11,6 +11,7 @@ import { useTeamStore } from "@/stores/teamStore";
 import { useListStore } from "@/stores/listStore";
 import { useUserProfiles } from "@/hooks/useUserProfiles";
 import Header from "@/components/layout/Header";
+import ActivityFeed from "@/components/history/ActivityFeed";
 import Dropdown from "@/components/ui/Dropdown";
 import { useTeamTasks } from "@/hooks/useTeamTasks";
 import {
@@ -369,6 +370,8 @@ export default function HistoryPage() {
   const { lists } = useListStore(useShallow((s) => ({ lists: s.lists })));
   const searchParams = useSearchParams();
   const teamParam = searchParams.get("team");
+  const tab: "tareas" | "actividad" =
+    searchParams.get("tab") === "actividad" ? "actividad" : "tareas";
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedAction, setSelectedAction] = useState<string>("all");
@@ -688,15 +691,46 @@ export default function HistoryPage() {
   return (
     <>
       <Header
-        title="Historial Empresarial"
+        title="Historial"
         description={
-          activeTeamName
-            ? `Creación, edición, asignación, finalización y archivado de tareas · ${activeTeamName}`
-            : "Creación, edición, asignación, finalización y archivado de tareas"
+          tab === "actividad"
+            ? "Todo lo que ocurre en tus listas y equipos, en tiempo real"
+            : activeTeamName
+              ? `Creación, edición, asignación, finalización y archivado de tareas · ${activeTeamName}`
+              : "Creación, edición, asignación, finalización y archivado de tareas"
         }
         showMenuButton={true}
       />
 
+      <nav
+        role="tablist"
+        aria-label="Secciones del historial"
+        className="flex gap-1 px-3 sm:px-4 md:px-8 pt-3 max-w-[1200px] mx-auto"
+      >
+        {([
+          { id: "tareas", label: "Tareas", href: "/history" },
+          { id: "actividad", label: "Actividad", href: "/history?tab=actividad" },
+        ] as const).map((t) => (
+          <Link
+            key={t.id}
+            href={t.href}
+            role="tab"
+            aria-selected={tab === t.id}
+            replace
+            className="px-4 h-9 inline-flex items-center rounded-lg text-sm font-medium transition-colors"
+            style={{
+              backgroundColor: tab === t.id ? "var(--bg-secondary)" : "transparent",
+              color: tab === t.id ? "var(--text-primary)" : "var(--text-secondary)",
+            }}
+          >
+            {t.label}
+          </Link>
+        ))}
+      </nav>
+
+      {tab === "actividad" ? (
+        <ActivityFeed />
+      ) : (
       <div className="p-3 sm:p-4 md:p-8 space-y-6 max-w-[1200px] mx-auto pb-24 md:pb-8">
         {/* Search and Filters */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))] gap-3">
@@ -787,6 +821,7 @@ export default function HistoryPage() {
           </div>
         )}
       </div>
+      )}
     </>
   );
 }

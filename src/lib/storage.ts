@@ -10,10 +10,11 @@ import {
   uploadBytesResumable,
   getDownloadURL,
   deleteObject,
+  type UploadTask,
 } from "firebase/storage";
 import { storage, auth } from "./firebase";
 import { nanoid } from "nanoid";
-import { createThumbnail } from "./mediaThumbnails";
+import { createThumbnail, createImagePreview } from "./mediaThumbnails";
 
 /**
  * Translate Firebase Storage errors into specific Spanish messages. Not every
@@ -57,20 +58,132 @@ export function describeStorageError(error: unknown, fileName?: string): string 
   }
 }
 
-/** Resumable upload with progress; rejects with a translated Error. */
+/**
+ * Pause / resume / cancel handle for one logical upload (the original file
+ * plus its thumbnail and preview). Create it in the UI, pass it down to the
+ * upload helpers, and call its methods from buttons. Actions issued before
+ * the Storage task exists are applied as soon as it starts.
+ */
+export class UploadController {
+  private tasks = new Set<UploadTask>();
+  private pausedFlag = false;
+  private cancelledFlag = false;
+  private listeners = new Set<() => void>();
+
+  /** Internal: called by the upload helpers for every Storage task. */
+  attach(task: UploadTask): void {
+    this.tasks.add(task);
+    if (this.cancelledFlag) task.cancel();
+    else if (this.pausedFlag) task.pause();
+  }
+
+  /** Internal: called when a Storage task settles. */
+  detach(task: UploadTask): void {
+    this.tasks.delete(task);
+  }
+
+  get paused(): boolean {
+    return this.pausedFlag;
+  }
+
+  get cancelled(): boolean {
+    return this.cancelledFlag;
+  }
+
+  pause(): void {
+    if (this.cancelledFlag || this.pausedFlag) return;
+    this.pausedFlag = true;
+    this.tasks.forEach((t) => t.pause());
+    this.emit();
+  }
+
+  resume(): void {
+    if (this.cancelledFlag || !this.pausedFlag) return;
+    this.pausedFlag = false;
+    this.tasks.forEach((t) => t.resume());
+    this.emit();
+  }
+
+  cancel(): void {
+    if (this.cancelledFlag) return;
+    this.cancelledFlag = true;
+    this.pausedFlag = false;
+    this.tasks.forEach((t) => t.cancel());
+    this.emit();
+  }
+
+  /** Throws a "canceled" error when the user cancelled (between steps). */
+  throwIfCancelled(fileName?: string): void {
+    if (this.cancelledFlag) throw new UploadCancelledError(fileName);
+  }
+
+  subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  private emit(): void {
+    this.listeners.forEach((fn) => fn());
+  }
+}
+
+/** Raised when the user cancels an upload: not a failure to report. */
+export class UploadCancelledError extends Error {
+  readonly canceled = true;
+  constructor(fileName?: string) {
+    super(`${fileName ? `${fileName}: ` : ""}Subida cancelada.`);
+    this.name = "UploadCancelledError";
+  }
+}
+
+export function isUploadCancelled(error: unknown): boolean {
+  return (
+    error instanceof UploadCancelledError ||
+    (error as { canceled?: boolean })?.canceled === true ||
+    (error as { code?: string })?.code === "storage/canceled"
+  );
+}
+
+/**
+ * Run `worker` over `items` with at most `limit` in flight. Each worker
+ * handles its own errors; the queue never stops early.
+ */
+export async function runUploadQueue<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<void>,
+): Promise<void> {
+  let next = 0;
+  const run = async () => {
+    while (next < items.length) {
+      const index = next++;
+      await worker(items[index], index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, run));
+}
+
+/**
+ * Resumable upload with progress; rejects with a translated Error. Large
+ * files are sent in chunks by the SDK (which also retries on flaky
+ * networks), so there is no size limit here and the UI never blocks.
+ */
 function resumableUpload(
   path: string,
   data: Blob,
   contentType: string,
   onProgress?: (progress: number) => void,
   fileName?: string,
+  controller?: UploadController,
 ): Promise<string> {
+  if (controller?.cancelled) return Promise.reject(new UploadCancelledError(fileName));
   const storageRef = ref(storage, path);
   const task = uploadBytesResumable(storageRef, data, {
     contentType,
     cacheControl: "private, max-age=31536000",
   });
-  return new Promise((resolve, reject) => {
+  controller?.attach(task);
+  return new Promise<string>((resolve, reject) => {
     task.on(
       "state_changed",
       (snap) => {
@@ -78,8 +191,16 @@ function resumableUpload(
           onProgress((snap.bytesTransferred / snap.totalBytes) * 100);
         }
       },
-      (error) => reject(new Error(describeStorageError(error, fileName))),
+      (error) => {
+        controller?.detach(task);
+        if ((error as { code?: string })?.code === "storage/canceled") {
+          reject(new UploadCancelledError(fileName));
+          return;
+        }
+        reject(new Error(describeStorageError(error, fileName)));
+      },
       async () => {
+        controller?.detach(task);
         try {
           resolve(await getDownloadURL(storageRef));
         } catch (error) {
@@ -115,11 +236,18 @@ const ALLOWED_ATTACHMENT_TYPES = [
   "video/webm",
   "video/x-m4v",
   "video/3gpp",
+  "video/x-matroska",
+  "video/x-msvideo",
   "application/pdf",
   "application/msword",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "application/vnd.ms-excel",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.oasis.opendocument.text",
+  "application/vnd.oasis.opendocument.spreadsheet",
+  "application/rtf",
   "text/plain",
   "text/csv",
   "application/json",
@@ -142,11 +270,18 @@ const ALLOWED_ATTACHMENT_EXTENSIONS = [
   ".webm",
   ".m4v",
   ".3gp",
+  ".mkv",
+  ".avi",
   ".pdf",
   ".doc",
   ".docx",
   ".xls",
   ".xlsx",
+  ".ppt",
+  ".pptx",
+  ".odt",
+  ".ods",
+  ".rtf",
   ".txt",
   ".csv",
   ".json",
@@ -170,6 +305,8 @@ const EXTENSION_MIME: Record<string, string> = {
   ".webm": "video/webm",
   ".m4v": "video/x-m4v",
   ".3gp": "video/3gpp",
+  ".mkv": "video/x-matroska",
+  ".avi": "video/x-msvideo",
   ".pdf": "application/pdf",
   ".doc": "application/msword",
   ".docx":
@@ -177,6 +314,12 @@ const EXTENSION_MIME: Record<string, string> = {
   ".xls": "application/vnd.ms-excel",
   ".xlsx":
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx":
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".odt": "application/vnd.oasis.opendocument.text",
+  ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+  ".rtf": "application/rtf",
   ".txt": "text/plain",
   ".csv": "text/csv",
   ".json": "application/json",
@@ -213,8 +356,8 @@ export async function prepareImageFile(
   file: File,
   options: ImageValidationOptions = {},
 ): Promise<File> {
-  const { maxSizeBytes = 10 * 1024 * 1024, allowedTypes = ALLOWED_TYPES } =
-    options;
+  // No size cap by default: images are compressed before upload.
+  const { maxSizeBytes, allowedTypes = ALLOWED_TYPES } = options;
 
   if (!file.type.startsWith("image/")) {
     throw new Error("Solo se permiten archivos de imagen");
@@ -232,7 +375,7 @@ export async function prepareImageFile(
     throw new Error("El archivo está vacío");
   }
 
-  if (file.size > maxSizeBytes) {
+  if (maxSizeBytes && file.size > maxSizeBytes) {
     throw new Error(
       `La imagen es demasiado grande. Máximo ${(maxSizeBytes / 1024 / 1024).toFixed(0)} MB.`,
     );
@@ -532,16 +675,15 @@ export async function prepareAttachmentFile(
   file: File,
   options: AttachmentValidationOptions = {},
 ): Promise<File> {
-  const {
-    maxSizeBytes = 50 * 1024 * 1024, // 50MB default
-    allowedTypes = ALLOWED_ATTACHMENT_TYPES,
-  } = options;
+  // No artificial size limit: uploads are resumable and chunked, so only
+  // the infrastructure's own limits apply. Callers may still pass one.
+  const { maxSizeBytes, allowedTypes = ALLOWED_ATTACHMENT_TYPES } = options;
 
   if (file.size === 0) {
     throw new Error("El archivo está vacío");
   }
 
-  if (file.size > maxSizeBytes) {
+  if (maxSizeBytes && file.size > maxSizeBytes) {
     throw new Error(
       `El archivo es demasiado grande. Máximo ${(maxSizeBytes / 1024 / 1024).toFixed(0)} MB.`,
     );
@@ -556,7 +698,7 @@ export async function prepareAttachmentFile(
 
   if (!allowedTypes.includes(mime)) {
     throw new Error(
-      `Formato no soportado. Usa: imagen, video o documento (pdf, doc, xls, txt, csv, zip).`,
+      `Formato no soportado. Usa imágenes, videos o documentos (PDF, Word, Excel, PowerPoint, texto, CSV o ZIP).`,
     );
   }
 
@@ -598,19 +740,69 @@ export interface TaskAttachmentUploadResult {
   contentType: string;
   thumbUrl?: string;
   thumbStoragePath?: string;
+  /** Lighter copy of big photos for on-screen viewing (original untouched). */
+  previewUrl?: string;
+  previewStoragePath?: string;
+}
+
+interface DerivedMedia {
+  thumbUrl?: string;
+  thumbStoragePath?: string;
+  previewUrl?: string;
+  previewStoragePath?: string;
+}
+
+/**
+ * Best-effort thumbnail (cards) and preview (viewer) for an image or video.
+ * The original file is never modified. Failures are swallowed: the
+ * attachment is still valid without them.
+ */
+async function uploadDerivedMedia(
+  folder: string,
+  baseName: string,
+  file: File,
+  controller?: UploadController,
+): Promise<DerivedMedia> {
+  const out: DerivedMedia = {};
+  if (!file.type.startsWith("image/") && !file.type.startsWith("video/")) return out;
+  try {
+    const thumb = await createThumbnail(file);
+    if (thumb) {
+      const path = `${folder}/${baseName}_thumb.jpg`;
+      out.thumbUrl = await resumableUpload(path, thumb, "image/jpeg", undefined, undefined, controller);
+      out.thumbStoragePath = path;
+    }
+  } catch (error) {
+    if (isUploadCancelled(error)) throw error;
+    console.warn("[upload] Thumbnail skipped:", error);
+  }
+  try {
+    const preview = await createImagePreview(file);
+    if (preview) {
+      const path = `${folder}/${baseName}_preview.jpg`;
+      out.previewUrl = await resumableUpload(path, preview, "image/jpeg", undefined, undefined, controller);
+      out.previewStoragePath = path;
+    }
+  } catch (error) {
+    if (isUploadCancelled(error)) throw error;
+    console.warn("[upload] Preview skipped:", error);
+  }
+  return out;
 }
 
 /**
  * Upload a task attachment (image, video or document) to
  * tasks/{taskId}/attachments/{attachmentId}/. The metadata doc (status
- * "uploading") MUST already exist: Storage rules check it. For images and videos a
- * small JPEG thumbnail is uploaded alongside so cards stay light.
+ * "uploading") MUST already exist: Storage rules check it. Images and videos
+ * also get a small thumbnail (cards) and, for big photos, a lighter preview
+ * (viewer); the original is stored untouched.
  */
 export async function uploadTaskAttachment(
   taskId: string,
   attachmentId: string,
   file: File,
   onProgress?: (progress: number) => void,
+  controller?: UploadController,
 ): Promise<TaskAttachmentUploadResult> {
   const validatedFile = await prepareAttachmentFile(file);
   const category = getAttachmentCategory(validatedFile);
@@ -626,26 +818,24 @@ export async function uploadTaskAttachment(
     validatedFile.type,
     onProgress,
     file.name,
+    controller,
   );
 
-  // Thumbnail is best-effort: never fail the attachment because of it.
-  let thumbUrl: string | undefined;
-  let thumbStoragePath: string | undefined;
-  if (category !== "file") {
-    try {
-      const thumb = await createThumbnail(validatedFile);
-      if (thumb) {
-        thumbStoragePath = `${folder}/${fileName.replace(/\.[^.]+$/, "")}_thumb.jpg`;
-        thumbUrl = await resumableUpload(thumbStoragePath, thumb, "image/jpeg");
-      }
-    } catch (error) {
-      console.warn("[uploadTaskAttachment] Thumbnail skipped:", error);
-      thumbUrl = undefined;
-      thumbStoragePath = undefined;
-    }
+  let derived: DerivedMedia = {};
+  try {
+    derived = await uploadDerivedMedia(
+      folder,
+      fileName.replace(/\.[^.]+$/, ""),
+      validatedFile,
+      controller,
+    );
+  } catch (error) {
+    // Cancelled after the original finished: remove what was uploaded.
+    await deleteObject(ref(storage, storagePath)).catch(() => {});
+    throw error;
   }
 
-  return { url, storagePath, category, contentType: validatedFile.type, thumbUrl, thumbStoragePath };
+  return { url, storagePath, category, contentType: validatedFile.type, ...derived };
 }
 
 /**
@@ -672,44 +862,57 @@ export interface ReportEvidenceUploadResult {
   fileName: string;
   fileType: string;
   fileSize: number;
+  thumbUrl?: string;
+  thumbStoragePath?: string;
+  previewUrl?: string;
+  previewStoragePath?: string;
 }
 
 /**
  * Upload technician report evidence (location photo or work evidence).
- * Supports images and videos with size limits.
+ * Images, videos and documents of any size (resumable, chunked upload).
  */
 export async function uploadReportEvidence(
   reportId: string,
   evidenceType: "location_photo" | "work_evidence",
   file: File,
   onProgress?: (progress: number) => void,
+  controller?: UploadController,
 ): Promise<ReportEvidenceUploadResult> {
-  // Location photo max 100MB, work evidence max 1GB
-  const maxSizeBytes =
-    evidenceType === "location_photo" ? 100 * 1024 * 1024 : 1024 * 1024 * 1024;
-
-  const validatedFile = await prepareAttachmentFile(file, {
-    maxSizeBytes,
-    allowedTypes: ALLOWED_ATTACHMENT_TYPES,
-  });
+  const validatedFile = await prepareAttachmentFile(file);
 
   const fileName = safeAttachmentFileName(validatedFile);
   // reports/{reportId}/... — the report document must exist first (rules
   // check that the uploader is its creator). Never mixed with task files.
-  const storagePath = `reports/${reportId}/${evidenceType}/${fileName}`;
+  const folder = `reports/${reportId}/${evidenceType}`;
+  const storagePath = `${folder}/${fileName}`;
   const url = await resumableUpload(
     storagePath,
     validatedFile,
     validatedFile.type,
     onProgress,
     file.name,
+    controller,
   );
+  let derived: DerivedMedia = {};
+  try {
+    derived = await uploadDerivedMedia(
+      folder,
+      fileName.replace(/\.[^.]+$/, ""),
+      validatedFile,
+      controller,
+    );
+  } catch (error) {
+    await deleteObject(ref(storage, storagePath)).catch(() => {});
+    throw error;
+  }
   return {
     url,
     storagePath,
     fileName: validatedFile.name,
     fileType: validatedFile.type,
     fileSize: validatedFile.size,
+    ...derived,
   };
 }
 

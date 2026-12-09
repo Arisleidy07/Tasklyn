@@ -81,7 +81,7 @@ export default function ImageUploadModal({
 
     for (const file of fileList) {
       try {
-        prepareImageFile(file, { maxSizeBytes: 10 * 1024 * 1024 });
+        prepareImageFile(file);
         newItems.push({
           id: `${Date.now()}-${Math.random()}`,
           file,
@@ -472,7 +472,7 @@ export default function ImageUploadModal({
                 className="text-[12px] mt-1"
                 style={{ color: "var(--text-tertiary)" }}
               >
-                JPG, PNG, WEBP, GIF — Máx. 10 MB por imagen
+                JPG, PNG, WEBP o GIF · se optimizan automáticamente
               </p>
             </div>
           </div>

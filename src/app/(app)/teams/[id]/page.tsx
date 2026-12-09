@@ -197,6 +197,9 @@ export default function TeamDetailPage() {
   // "not found" while navigating away.
   const [leaving, setLeaving] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [transferTo, setTransferTo] = useState("");
+  const [confirmTransfer, setConfirmTransfer] = useState(false);
+  const [transferLoading, setTransferLoading] = useState(false);
   const [leaveLoading, setLeaveLoading] = useState(false);
 
   // Live members subcollection.
@@ -449,6 +452,29 @@ export default function TeamDetailPage() {
       });
     } finally {
       setActionLoading(null);
+    }
+  };
+
+  const handleTransfer = async () => {
+    if (!isOwner || !transferTo) return;
+    const target = members.find((m) => m.id === transferTo);
+    if (!target) return;
+    setTransferLoading(true);
+    try {
+      await useTeamStore.getState().transferOwnership(teamId, user.id, target.id);
+      showToast({
+        variant: "success",
+        message: `${target.name} es ahora el propietario. Tú sigues como administrador.`,
+      });
+      setConfirmTransfer(false);
+      setTransferTo("");
+    } catch (e) {
+      showToast({
+        variant: "error",
+        message: errorMessage(e, "No se pudo transferir el equipo."),
+      });
+    } finally {
+      setTransferLoading(false);
     }
   };
 
@@ -1283,6 +1309,45 @@ export default function TeamDetailPage() {
               </section>
             )}
 
+            {/* Ownership transfer (owner only) */}
+            {isOwner && members.some((m) => m.id !== team.owner) && (
+              <section className="p-5 rounded-2xl border border-[var(--border-color)]">
+                <h3 className="text-sm font-semibold mb-1.5 flex items-center gap-2 text-[var(--text-primary)]">
+                  <Crown size={15} /> Transferir propiedad
+                </h3>
+                <p className="text-xs mb-4 text-[var(--text-secondary)]">
+                  La nueva persona propietaria administrará el equipo y su
+                  suscripción. Tú pasarás a ser administrador. No se pierde
+                  ninguna lista, tarea ni reporte.
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="sm:w-72">
+                    <Dropdown<string>
+                      size="sm"
+                      ariaLabel="Nuevo propietario"
+                      value={transferTo}
+                      fullWidth
+                      onChange={(id) => setTransferTo(id)}
+                      options={[
+                        { value: "", label: "Elige un miembro" },
+                        ...members
+                          .filter((m) => m.id !== team.owner)
+                          .map((m) => ({ value: m.id, label: m.name })),
+                      ]}
+                    />
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!transferTo}
+                    onClick={() => setConfirmTransfer(true)}
+                  >
+                    Transferir
+                  </Button>
+                </div>
+              </section>
+            )}
+
             {/* Danger zone */}
             {isOwner && (
               <section className="p-5 rounded-2xl border border-red-500/30 bg-red-500/[0.04]">
@@ -1337,6 +1402,23 @@ export default function TeamDetailPage() {
           <>
             ¿Quitar a <strong>{pendingRemoval?.name}</strong> del equipo? Perderá
             el acceso a las listas del equipo.
+          </>
+        }
+      />
+
+      <ConfirmDeleteDialog
+        isOpen={confirmTransfer}
+        onClose={() => !transferLoading && setConfirmTransfer(false)}
+        onConfirm={handleTransfer}
+        loading={transferLoading}
+        title="Transferir propiedad"
+        confirmLabel="Transferir"
+        message={
+          <>
+            <strong>{members.find((m) => m.id === transferTo)?.name}</strong>{" "}
+            será el nuevo propietario de “{team.name}”. Tú quedarás como
+            administrador y no podrás deshacerlo sin que esa persona te lo
+            devuelva.
           </>
         }
       />

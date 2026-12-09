@@ -376,8 +376,8 @@ export default function SettingsPage() {
                     : "Listas y tareas ilimitadas."
                 }
                 control={
-                  <Link href="/pricing" className="tl-btn tl-btn-secondary">
-                    Ver planes
+                  <Link href="/settings/subscription" className="tl-btn tl-btn-secondary">
+                    Gestionar suscripción
                   </Link>
                 }
               />

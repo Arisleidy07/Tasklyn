@@ -151,7 +151,7 @@ export const useReportStore = create<ReportState>((set, get) => ({
       // Remove every evidence file from Storage first (best-effort: a
       // missing/undeletable file must not block removing the document).
       const paths = (report.evidences ?? [])
-        .map((e) => e.storagePath)
+        .flatMap((e) => [e.storagePath, e.thumbStoragePath, e.previewStoragePath])
         .filter((p): p is string => !!p);
       await Promise.allSettled(paths.map((p) => deleteReportEvidence(p)));
       await deleteTechnicianReport(report.id);

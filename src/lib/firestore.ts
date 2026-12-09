@@ -1715,6 +1715,39 @@ export const updateTeamMemberRole = async (
   await batch.commit();
 };
 
+/**
+ * Transfers team ownership to an existing member. Only the current owner
+ * can do it (enforced by the rules); the previous owner stays as admin.
+ * Lists, tasks and reports keep their data and authors.
+ */
+export const transferTeamOwnership = async (
+  teamId: string,
+  currentOwnerId: string,
+  newOwnerId: string,
+): Promise<void> => {
+  const teamRef = doc(db, "teams", teamId);
+  const teamSnap = await getDoc(teamRef);
+  if (!teamSnap.exists()) throw new Error("Team not found");
+  const data = teamSnap.data();
+  if (data.owner !== currentOwnerId) throw new Error("Solo el propietario puede transferir el equipo.");
+  if (newOwnerId === currentOwnerId) return;
+  if (!(data.memberIds ?? []).includes(newOwnerId)) {
+    throw new Error("La persona debe ser miembro del equipo.");
+  }
+  const members: TeamMember[] = (data.members || []).map((m: TeamMember) =>
+    m.userId === newOwnerId
+      ? { ...m, role: "owner" }
+      : m.userId === currentOwnerId
+        ? { ...m, role: "admin" }
+        : m,
+  );
+  const batch = writeBatch(db);
+  batch.update(teamRef, { owner: newOwnerId, members, updatedAt: serverTimestamp() });
+  batch.set(doc(db, "teams", teamId, "members", newOwnerId), { role: "owner" }, { merge: true });
+  batch.set(doc(db, "teams", teamId, "members", currentOwnerId), { role: "admin" }, { merge: true });
+  await batch.commit();
+};
+
 // ---- Subcollection helpers ----
 
 export const subscribeToTeamMembers = (
@@ -2026,18 +2059,22 @@ export const acceptInvitation = async (
 
   const invitationRef = doc(db, "invitations", invitation.id);
   const listRef = doc(db, "lists", listId);
-  const [snapshot, listSnapshot] = await Promise.all([
-    getDoc(invitationRef),
-    getDoc(listRef),
-  ]);
+  const snapshot = await getDoc(invitationRef);
   if (!snapshot.exists()) throw new Error("Invitation not found");
-  if (!listSnapshot.exists()) throw new Error("List not found");
-  const listData = listSnapshot.data();
-  if (
-    listData.memberIds?.includes(userId) ||
-    listData.members?.some((member: ListMember) => member.userId === userId)
-  ) {
-    throw new Error("already-member");
+  // Lists are private: a non-member cannot read it yet (permission denied
+  // = not a member). If it can be read, check for an existing membership.
+  try {
+    const listSnapshot = await getDoc(listRef);
+    const listData = listSnapshot.data();
+    if (
+      listData?.memberIds?.includes(userId) ||
+      listData?.members?.some((member: ListMember) => member.userId === userId)
+    ) {
+      throw new Error("already-member");
+    }
+  } catch (error) {
+    if ((error as Error).message === "already-member") throw error;
+    if ((error as { code?: string }).code !== "permission-denied") throw error;
   }
 
   const current = snapshot.data() as Invitation;
@@ -2057,16 +2094,15 @@ export const acceptInvitation = async (
   }
 
   const joinedAt = new Date().toISOString();
-  const members = dedupeMembers(listData.members);
-  members.push({
-    userId,
-    role: (current.defaultRole as MemberRole) || "viewer",
-    joinedAt,
-  });
   const batch = writeBatch(db);
-  batch.update(doc(db, "lists", listId), {
-    members,
-    memberIds: members.map((member) => member.userId),
+  // Appends only this user (rules verify nothing else changes)
+  batch.update(listRef, {
+    members: arrayUnion({
+      userId,
+      role: (current.defaultRole as MemberRole) || "viewer",
+      joinedAt,
+    } satisfies ListMember),
+    memberIds: arrayUnion(userId),
     type: "shared",
     lastProcessedInvitationId: invitation.id,
     updatedAt: serverTimestamp(),
@@ -2747,7 +2783,19 @@ export const reserveTaskAttachment = async (
 export const completeTaskAttachment = async (
   taskId: string,
   attachmentId: string,
-  data: Partial<Pick<TaskAttachment, "url" | "storagePath" | "thumbUrl" | "thumbStoragePath" | "type" | "category">>,
+  data: Partial<
+    Pick<
+      TaskAttachment,
+      | "url"
+      | "storagePath"
+      | "thumbUrl"
+      | "thumbStoragePath"
+      | "previewUrl"
+      | "previewStoragePath"
+      | "type"
+      | "category"
+    >
+  >,
 ): Promise<void> => {
   await updateDoc(doc(db, "tasks", taskId, "attachments", attachmentId), {
     ...stripUndefined(data),

@@ -420,6 +420,9 @@ export interface TaskAttachment {
   /** Small JPEG preview (images/videos) — avoids loading originals in cards */
   thumbUrl?: string;
   thumbStoragePath?: string;
+  /** Lighter JPEG of big photos for the viewer (the original stays intact) */
+  previewUrl?: string;
+  previewStoragePath?: string;
   uploadedBy: string;
   uploadedByName?: string;
   /** "uploading" while the file is being sent to Storage (hidden in the UI). */
@@ -492,6 +495,12 @@ export interface ReportEvidence {
   fileName: string;
   fileType: string; // MIME type
   fileSize: number; // bytes
+  /** Small JPEG for grids (images/videos) */
+  thumbUrl?: string;
+  thumbStoragePath?: string;
+  /** Lighter JPEG of big photos for the viewer */
+  previewUrl?: string;
+  previewStoragePath?: string;
   uploadedAt: string;
 }
 

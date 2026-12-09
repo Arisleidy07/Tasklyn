@@ -22,6 +22,8 @@ import {
   uploadTaskAttachment,
   getAttachmentCategory,
   deleteTaskAttachment as deleteTaskAttachmentFromStorage,
+  runUploadQueue,
+  type UploadController,
 } from "@/lib/storage";
 import { canAddMoreTasks } from "@/lib/permissions";
 import { PLAN_FEATURES } from "@/types";
@@ -180,6 +182,7 @@ interface TaskState {
     uploadedBy: string,
     uploadedByName: string,
     onProgress?: (progress: number) => void,
+    controller?: UploadController,
   ) => Promise<string>;
   deleteAttachment: (
     taskId: string,
@@ -187,6 +190,7 @@ interface TaskState {
     storagePath: string,
     thumbStoragePath?: string,
     deletedBy?: string,
+    previewStoragePath?: string,
   ) => Promise<void>;
   subscribeToAttachments: (
     taskId: string,
@@ -423,8 +427,9 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     // rejected (403) and leave orphan files.
     const failedAttachments: Array<{ file: File; error: string }> = [];
     if (attachments && attachments.length > 0) {
-      for (let index = 0; index < attachments.length; index++) {
-        const attachment = attachments[index];
+      // Up to 3 files at a time: faster on good connections without
+      // saturating mobile data.
+      await runUploadQueue(attachments, 3, async (attachment, index) => {
         try {
           await get().addAttachment(
             id,
@@ -445,7 +450,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
           });
           onAttachmentProgress?.(index, -1);
         }
-      }
+      });
     }
 
     const createdEntry = createHistoryEntry(
@@ -1299,6 +1304,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     uploadedBy,
     uploadedByName,
     onProgress,
+    controller,
   ) => {
     // 1) Metadata first (status "uploading"): Firestore rules verify the
     //    full task permissions; Storage rules then only check this doc.
@@ -1324,8 +1330,9 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     // 2) Storage upload. On failure remove the placeholder metadata.
     let up: Awaited<ReturnType<typeof uploadTaskAttachment>>;
     try {
-      up = await uploadTaskAttachment(taskId, attachmentId, file, onProgress);
+      up = await uploadTaskAttachment(taskId, attachmentId, file, onProgress, controller);
     } catch (error) {
+      // Failed or cancelled: drop the placeholder so no half file remains.
       await deleteTaskAttachmentMetadata(taskId, attachmentId).catch(() => {});
       throw error;
     }
@@ -1337,12 +1344,14 @@ export const useTaskStore = create<TaskState>((set, get) => ({
         storagePath: up.storagePath,
         thumbUrl: up.thumbUrl,
         thumbStoragePath: up.thumbStoragePath,
+        previewUrl: up.previewUrl,
+        previewStoragePath: up.previewStoragePath,
         type: up.contentType || file.type,
         category: up.category,
       });
     } catch (error) {
       await Promise.allSettled(
-        [up.storagePath, up.thumbStoragePath]
+        [up.storagePath, up.thumbStoragePath, up.previewStoragePath]
           .filter((p): p is string => !!p)
           .map((p) => deleteTaskAttachmentFromStorage(p)),
       );
@@ -1359,7 +1368,14 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     return attachmentId;
   },
 
-  deleteAttachment: async (taskId, attachmentId, storagePath, thumbStoragePath, deletedBy) => {
+  deleteAttachment: async (
+    taskId,
+    attachmentId,
+    storagePath,
+    thumbStoragePath,
+    deletedBy,
+    previewStoragePath,
+  ) => {
     // Files uploaded by someone else: mark first so Storage allows it
     if (deletedBy) await markTaskAttachmentDeleting(taskId, attachmentId, deletedBy);
     const removeObject = async (path?: string) => {
@@ -1373,6 +1389,7 @@ export const useTaskStore = create<TaskState>((set, get) => ({
     };
     await removeObject(storagePath);
     await removeObject(thumbStoragePath);
+    await removeObject(previewStoragePath);
     await deleteTaskAttachmentMetadata(taskId, attachmentId);
     try {
       await refreshTaskAttachmentSummary(taskId);

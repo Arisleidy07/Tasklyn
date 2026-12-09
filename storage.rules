@@ -18,6 +18,10 @@ service firebase.storage {
     //   * forms:   forms/{formId} + teams/{teamId}
     // Every rule below touches <= 2 documents in its worst case.
     //
+    // File size: no artificial cap. Uploads are resumable (chunked), so only
+    // the infrastructure limit applies (Cloud Storage: 5 TiB per object).
+    // Rules only reject empty objects.
+    //
     // IAM: firestore.get()/exists() here need the Storage service agent
     // (service-<projectNumber>@gcp-sa-firebasestorage.iam.gserviceaccount.com)
     // to hold roles/firebaserules.firestoreServiceAgent. Without it EVERY
@@ -140,7 +144,7 @@ service firebase.storage {
       );
       allow create, update: if isAuth() && isUploader() &&
         gate().get('status', '') == 'uploading' &&
-        request.resource.size < 200 * 1024 * 1024;
+        request.resource.size > 0;
       // Others who can edit the task first mark the metadata doc
       // (status "deleting", deletedBy = self) through Firestore rules.
       allow delete: if isAuth() && (
@@ -192,7 +196,7 @@ service firebase.storage {
         (reportTeamId() is string && isTeamMemberByDoc(reportTeamId()))
       );
       allow create, update: if isAuth() && isReportCreator() &&
-        request.resource.size < 1024 * 1024 * 1024;
+        request.resource.size > 0;
       allow delete: if isAuth() && (
         isReportCreator() ||
         reportMemberRole() == 'owner' || reportMemberRole() == 'admin'
@@ -218,7 +222,7 @@ service firebase.storage {
       );
       allow create, update: if isAuth() &&
         getAuthUid() == respondentId &&
-        request.resource.size < 200 * 1024 * 1024 && (
+        request.resource.size > 0 && (
           form().get('createdBy', '') == getAuthUid() ||
           (formTeamId() is string && isTeamMemberByDoc(formTeamId()))
         );
@@ -242,7 +246,7 @@ service firebase.storage {
         (form().get('teamId', null) is string && isTeamMemberByDoc(form().get('teamId', null)))
       );
       allow create, update: if isAuth() && folder != 'responses' && isFormOwner() &&
-        request.resource.size < 200 * 1024 * 1024;
+        request.resource.size > 0;
       allow delete: if isAuth() && folder != 'responses' && isFormOwner();
     }
 
