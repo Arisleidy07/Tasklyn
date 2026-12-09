@@ -24,6 +24,9 @@ export default function AppLayout({ children }: AppLayoutProps) {
     const html = document.documentElement;
     // Apply data-theme for CSS variable system
     html.setAttribute("data-theme", theme);
+    document
+      .querySelectorAll('meta[name="theme-color"]')
+      .forEach((m) => m.setAttribute("content", theme === "dark" ? "#0f172a" : "#ffffff"));
     // Also toggle dark class for Tailwind dark: prefix
     if (theme === "dark") {
       html.classList.add("dark");
@@ -83,9 +86,13 @@ export default function AppLayout({ children }: AppLayoutProps) {
       <MobileSidebar />
 
       {/* Main content */}
+      {/* Solid strip behind the phone status bar (notch). Content scrolls
+          under it like a native app instead of showing through. */}
+      <div aria-hidden className="tl-statusbar" />
+
       <main
         className={cn(
-          "relative z-10 min-h-dvh transition-[margin-left] duration-300 ease-in-out pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-0",
+          "relative z-10 min-h-dvh transition-[margin-left] duration-300 ease-in-out pt-[env(safe-area-inset-top)] pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-0",
           mounted
             ? sidebarCollapsed
               ? "md:ml-[72px]"

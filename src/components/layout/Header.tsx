@@ -28,7 +28,7 @@ export default function Header({
 
   return (
     <header
-      className="border-b sticky top-0 z-20 safe-top backdrop-blur-xl"
+      className="border-b sticky top-[env(safe-area-inset-top)] z-20 backdrop-blur-xl"
       style={{
         backgroundColor: "var(--bg-card)",
         borderColor: "var(--border-color)",

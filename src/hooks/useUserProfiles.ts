@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { getUser } from "@/lib/firestore";
+import { pickHumanName } from "@/lib/userNames";
 
 export interface UserProfile {
   name: string;
@@ -56,7 +57,13 @@ export function useUserProfiles(uids: string[]) {
             uid,
             profile: u
               ? {
-                  name: u.name || "Usuario",
+                  // Never a raw id. "Usuario" is a placeholder callers skip,
+                  // so they can use a better source (team record, email).
+                  name:
+                    pickHumanName(
+                      u.name,
+                      (u as { displayName?: string }).displayName,
+                    ) ?? "Usuario",
                   photoURL: u.photoURL || undefined,
                   email: u.email,
                 }

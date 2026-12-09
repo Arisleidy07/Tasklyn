@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { format, isValid, parseISO } from "date-fns";
 import { es } from "date-fns/locale";
 import { useUserProfiles } from "@/hooks/useUserProfiles";
+import { pickHumanName } from "@/lib/userNames";
 
 // "28 nov 2026 · 14:35"
 function formatCommentDate(iso: string): string {
@@ -168,7 +169,7 @@ export default function TaskComments({
             comments.map((c) => {
               const profile = getProfile(c.authorId);
               const name =
-                profile?.name || memberNames[c.authorId] || c.authorName || "Usuario";
+                pickHumanName(profile?.name, memberNames[c.authorId], c.authorName) ?? "Usuario";
               const photo = profile?.photoURL || c.authorPhoto;
               return (
                 <motion.article

@@ -56,7 +56,9 @@ export const metadata: Metadata = {
   manifest: "/manifest.json?v=3",
   appleWebApp: {
     capable: true,
-    statusBarStyle: "default",
+    // Content (with its own safe-area strip) shows behind the iOS status
+    // bar, so it is never a white bar in dark mode.
+    statusBarStyle: "black-translucent",
     title: "Tasklyn",
   },
   icons: {
@@ -77,17 +79,17 @@ export const metadata: Metadata = {
   other: {
     "mobile-web-app-capable": "yes",
     "apple-mobile-web-app-capable": "yes",
-    "apple-mobile-web-app-status-bar-style": "default",
+    "apple-mobile-web-app-status-bar-style": "black-translucent",
   },
 };
 
+// App-like on phones: no pinch/auto zoom. The status bar colour follows the
+// APP theme (not the phone's), see the theme-color meta below.
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
-    { media: "(prefers-color-scheme: dark)", color: "#020617" },
-  ],
+  maximumScale: 1,
+  userScalable: false,
   viewportFit: "cover",
 };
 
@@ -103,6 +105,7 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <head>
+        <meta name="theme-color" content="#ffffff" />
         <script
           dangerouslySetInnerHTML={{
             __html: `
@@ -111,6 +114,9 @@ export default function RootLayout({
                   var stored = JSON.parse(localStorage.getItem('ui-storage') || '{}');
                   var theme = stored.state && stored.state.theme ? stored.state.theme : 'light';
                   document.documentElement.setAttribute('data-theme', theme);
+                  document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) {
+                    m.setAttribute('content', theme === 'dark' ? '#0f172a' : '#ffffff');
+                  });
                   if (theme === 'dark') {
                     document.documentElement.classList.add('dark');
                   } else {
@@ -125,6 +131,8 @@ export default function RootLayout({
                     document.documentElement.classList.add('tl-intro-skip');
                   }
                 } catch(e) {}
+                // iOS ignores user-scalable=no: block pinch zoom explicitly
+                document.addEventListener('gesturestart', function (e) { e.preventDefault(); }, { passive: false });
               })();
             `,
           }}

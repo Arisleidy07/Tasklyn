@@ -19,6 +19,7 @@ import TaskCompletionModal from "./TaskCompletionModal";
 import TaskDetailPanel from "./TaskDetailPanel";
 import { resolveTaskLocation } from "@/lib/location";
 import { useUserProfiles } from "@/hooks/useUserProfiles";
+import { pickHumanName } from "@/lib/userNames";
 import TaskCardMetaChip from "./TaskCardMetaChip";
 import {
   CheckCircle2,
@@ -297,8 +298,7 @@ function TaskItem({
   const { getProfile } = useUserProfiles(
     [task.completedBy, task.assignedTo].filter((v): v is string => !!v),
   );
-  const cleanName = (n?: string | null): string | null =>
-    n && n !== "..." && n !== "Cargando..." ? n : null;
+  const cleanName = (n?: string | null): string | null => pickHumanName(n);
   const resolveDisplayName = (uid?: string | null): string | null => {
     if (!uid) return null;
     return (

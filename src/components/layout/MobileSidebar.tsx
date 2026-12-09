@@ -95,7 +95,7 @@ export default function MobileSidebar() {
               animate={{ x: 0 }}
               exit={{ x: "-100%" }}
               transition={{ type: "spring", damping: 25, stiffness: 200 }}
-              className="fixed inset-y-0 left-0 z-[9999] w-[280px] max-w-[85vw] flex flex-col md:hidden border-r"
+              className="fixed inset-y-0 left-0 z-[9999] w-[280px] max-w-[85vw] flex flex-col md:hidden border-r pt-[env(safe-area-inset-top)]"
               style={{
                 backgroundColor: "var(--bg-sidebar)",
                 borderColor: "var(--border-sidebar)",

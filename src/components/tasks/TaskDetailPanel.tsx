@@ -42,6 +42,7 @@ import ReminderPicker from "./pickers/ReminderPicker";
 import DueDatePicker from "./pickers/DueDatePicker";
 import AutoResizeTextarea from "@/components/ui/AutoResizeTextarea";
 import { useUserProfiles } from "@/hooks/useUserProfiles";
+import { emailName, pickHumanName } from "@/lib/userNames";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { timeAgo } from "@/lib/utils";
 import { subscribeToTaskHistory } from "@/lib/firestore";
@@ -591,29 +592,14 @@ export default function TaskDetailPanel({
       if (!uid) return fallback || "—";
       if (user && uid === user.id) return user.name || "Tú";
 
-      // Check memberNames first
-      const name = memberNames[uid];
-      if (
-        name &&
-        name !== uid &&
-        !uid.startsWith("user_") &&
-        !uid.match(/^[a-f0-9]{32}$/i)
-      ) {
-        return name;
-      }
-
-      // Check profile cache
+      // Never a raw id: list name → profile → email
       const profile = getProfile(uid);
-      if (
-        profile?.name &&
-        profile.name !== uid &&
-        !profile.name.match(/^[a-f0-9]{32}$/i)
-      ) {
-        return profile.name;
-      }
-
-      // Never return a raw UID as a name
-      return fallback || "Usuario";
+      return (
+        pickHumanName(memberNames[uid], profile?.name) ??
+        emailName(profile?.email) ??
+        fallback ??
+        "Usuario"
+      );
     },
     [user, memberNames, getProfile],
   );

@@ -7,6 +7,7 @@ import { useListStore } from "@/stores/listStore";
 import { useTaskStore } from "@/stores/taskStore";
 import { useTeamStore } from "@/stores/teamStore";
 import { useUserProfiles } from "@/hooks/useUserProfiles";
+import { emailName, pickHumanName } from "@/lib/userNames";
 import ListHeader from "@/components/lists/ListHeader";
 import TaskItem from "@/components/tasks/TaskItem";
 import ArchivedTaskItem from "@/components/tasks/ArchivedTaskItem";
@@ -245,33 +246,31 @@ export default function ListDetailPage() {
     if (!list) return {} as Record<string, string>;
     const names: Record<string, string> = {};
 
-    // Include all loaded profiles (from tasks history, completions, etc.)
-    memberProfiles.forEach((profile, userId) => {
-      const realName =
-        profile?.name ||
-        (userId === user?.id ? user?.name : undefined) ||
-        "...";
-      names[userId] = getDisplayName(listId, userId, realName);
-    });
+    // Real name only — never an internal id. Order: profile, the name the
+    // team stored for the member, your own name, then email.
+    const teamName = new Map(teamMembers.map((m) => [m.userId, m]));
+    const nameFor = (userId: string): string => {
+      const profile = memberProfiles.get(userId);
+      const tm = teamName.get(userId);
+      const real =
+        pickHumanName(
+          profile?.name,
+          tm?.name,
+          userId === user?.id ? user?.name : undefined,
+        ) ??
+        emailName(profile?.email ?? tm?.email) ??
+        (profile ? "Usuario" : "...");
+      return pickHumanName(getDisplayName(listId, userId, real)) ?? real;
+    };
 
-    // Ensure current list members are included (even if profiles still loading)
+    memberProfiles.forEach((_, userId) => {
+      names[userId] = nameFor(userId);
+    });
     list.members.forEach((m) => {
-      if (!names[m.userId]) {
-        const profile = memberProfiles.get(m.userId);
-        const realName =
-          profile?.name ||
-          (m.userId === user?.id ? user?.name : undefined) ||
-          "...";
-        names[m.userId] = getDisplayName(listId, m.userId, realName);
-      }
+      names[m.userId] ??= nameFor(m.userId);
     });
-
-    // Team members may not have a Firestore profile doc loaded yet — the team
-    // member record already carries a display name, use it as fallback.
     teamMembers.forEach((m) => {
-      if (m.userId && m.name && !names[m.userId]) {
-        names[m.userId] = getDisplayName(listId, m.userId, m.name);
-      }
+      if (m.userId) names[m.userId] ??= nameFor(m.userId);
     });
 
     return names;

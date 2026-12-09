@@ -238,6 +238,21 @@ html {
   text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
   scroll-behavior: smooth;
+  /* App-like: scrolling stops at the edges (no white rubber-band), and any
+     edge that does show is the theme colour, never white. */
+  overscroll-behavior: none;
+  background-color: var(--bg-primary);
+}
+
+.tl-statusbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top);
+  background-color: var(--bg-card);
+  z-index: 9000;
+  pointer-events: none;
 }
 
 body {

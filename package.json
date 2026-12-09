@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test:rules": "firebase emulators:exec --config firebase.rules-test.json --project demo-tasklyn --only auth,firestore,storage \"node --test tests/rules/storage-rules.test.mjs tests/rules/team-invitations.test.mjs tests/rules/team-leave.test.mjs tests/rules/data-isolation.test.mjs\"",
-    "test:unit": "node --experimental-strip-types --no-warnings --test tests/unit/billing-plans.test.mjs",
+    "test:unit": "node --experimental-strip-types --no-warnings --test tests/unit/billing-plans.test.mjs tests/unit/user-names.test.mjs",
     "test": "npm run test:unit",
     "typecheck": "tsc --noEmit",
     "emulators": "firebase emulators:start --config firebase.rules-test.json --project demo-tasklyn --only auth,firestore,storage",

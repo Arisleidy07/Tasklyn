@@ -39,7 +39,7 @@ const sizeMap: Record<ModalSize, string> = {
   xl: "max-w-4xl",
   task: "max-w-4xl",
   full: "max-w-full sm:max-w-[94vw] lg:max-w-[1280px]",
-  fullscreen: "fixed inset-0 h-full w-full max-w-none rounded-none",
+  fullscreen: "fixed inset-0 h-full w-full max-w-none rounded-none pt-[env(safe-area-inset-top)]",
 };
 
 export default function Modal({
