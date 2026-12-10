@@ -2005,7 +2005,10 @@ html:not(.tl-intro-skip):not(.tl-intro-done) body {
    PERFORMANCE: app shell
    ============================================ */
 .app-page-enter {
-  animation: app-page-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  /* "backwards", not "both": once finished the element must have NO
+     transform, otherwise it becomes the containing block of every
+     position:fixed descendant and they scroll with the page. */
+  animation: app-page-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 @keyframes app-page-enter {
   from { opacity: 0; transform: translateY(6px); }
@@ -2027,60 +2030,44 @@ html:not(.tl-intro-skip):not(.tl-intro-done) body {
   padding-top: 12px;
   gap: 22px;
 }
-/* ── List full-screen background (ListBackground) ── */
+/* ── List fixed background (ListBackground, portalled into <body>) ── */
 .tl-list-bg {
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
-  /* Large viewport: no light strip when the phone's browser bars collapse */
+  /* Large viewport: covers the area under collapsing mobile browser bars,
+     so nothing shows through while scrolling */
   height: 100vh;
   height: 100lvh;
-  z-index: 0;
+  z-index: 0; /* under <main> (z-10), sidebar (z-30), nav (z-50) */
   overflow: hidden;
-  background-color: #0b1020;
   pointer-events: none;
+  background-color: #0b1020;
+  /* Own compositor layer: no repaint / flicker while the page scrolls */
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  contain: strict;
 }
-.tl-list-bg-cover {
+/* Desktop: keep the same framing as before (starts after the sidebar) */
+@media (min-width: 768px) {
+  .tl-list-bg[data-sidebar="expanded"] { left: 264px; }
+  .tl-list-bg[data-sidebar="collapsed"] { left: 72px; }
+}
+.tl-list-bg > img,
+.tl-list-bg-fallback {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
   object-position: center;
-}
-.tl-list-bg-blur {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: center;
-  filter: blur(36px) saturate(1.25) brightness(0.85);
-  transform: scale(1.25); /* hide the soft blur edges */
-}
-.tl-list-bg-sharp {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  object-fit: cover;
-  object-position: center;
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 100%);
+  user-select: none;
 }
 .tl-list-bg-scrim {
   position: absolute;
   inset: 0;
   background: rgba(0, 0, 0, 0.3);
-}
-@media (max-width: 767px) {
-  /* Phones: a touch darker at the top so the header reads on any photo */
-  .tl-list-bg-scrim {
-    background:
-      linear-gradient(180deg, rgba(2, 6, 23, 0.42) 0%, rgba(2, 6, 23, 0) 30%),
-      rgba(0, 0, 0, 0.26);
-  }
 }
 .tl-hero-btn,
 .tl-icon-btn.tl-hero-btn {
