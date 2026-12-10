@@ -16,7 +16,7 @@ export default function EmptyState({
   action,
 }: EmptyStateProps) {
   return (
-    <div className="flex flex-col items-center justify-center py-14 px-6 text-center">
+    <div className="tl-empty flex flex-col items-center justify-center py-14 px-6 text-center">
       <div
         className="flex items-center justify-center w-14 h-14 rounded-2xl mb-5"
         style={{

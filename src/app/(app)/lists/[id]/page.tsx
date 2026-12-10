@@ -9,6 +9,7 @@ import { useTeamStore } from "@/stores/teamStore";
 import { useUserProfiles } from "@/hooks/useUserProfiles";
 import { emailName, pickHumanName } from "@/lib/userNames";
 import ListHeader from "@/components/lists/ListHeader";
+import ListBackground from "@/components/lists/ListBackground";
 import TaskItem from "@/components/tasks/TaskItem";
 import ArchivedTaskItem from "@/components/tasks/ArchivedTaskItem";
 import EmptyState from "@/components/ui/EmptyState";
@@ -114,15 +115,10 @@ export default function ListDetailPage() {
   const limits = usePlanLimits();
   const [isCreatingTask, setIsCreatingTask] = useState(false);
   const [createTaskError, setCreateTaskError] = useState<string | null>(null);
-  const [bgError, setBgError] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   const allTasks = useTaskStore((s) => s.tasks);
 
-  // Reset background error when the image reference changes
-  useEffect(() => {
-    setBgError(false);
-  }, [list?.backgroundImage]);
   // Stable per-list task array: getTasksByList() would return a new array on
   // every render and invalidate every useMemo below.
   const tasks = useMemo(
@@ -552,46 +548,9 @@ export default function ListDetailPage() {
 
   return (
     <div className="relative min-h-screen w-full">
-      {/* Fixed background — stays still while content scrolls. Works on iOS Safari. */}
-      <div
-        aria-hidden="true"
-        style={{
-          position: "fixed",
-          inset: 0,
-          zIndex: 0,
-        }}
-      >
-        {!bgError && list.backgroundImage ? (
-          <img
-            src={list.backgroundImage}
-            alt=""
-            onError={() => setBgError(true)}
-            style={{
-              width: "100%",
-              height: "100%",
-              objectFit: "cover",
-              objectPosition: "center",
-              display: "block",
-            }}
-          />
-        ) : (
-          <div
-            style={{
-              width: "100%",
-              height: "100%",
-              background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-            }}
-          />
-        )}
-        {/* Overlay */}
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            backgroundColor: "rgba(0,0,0,0.30)",
-          }}
-        />
-      </div>
+      {/* Fixed full-screen background — stays still while content scrolls,
+          never stretched or visibly pixelated (see ListBackground). */}
+      <ListBackground src={list.backgroundImage} />
 
       {/* Scrollable content layer */}
       <div className="relative min-h-screen w-full" style={{ zIndex: 1 }}>
@@ -790,7 +749,7 @@ export default function ListDetailPage() {
           )}
 
           {/* Tareas */}
-          <div className="space-y-2">
+          <div className="space-y-2 tl-on-photo">
             {filter === "all" ? (
               activeTasks.length === 0 ? (
                 <>

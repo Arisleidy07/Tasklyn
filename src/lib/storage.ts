@@ -627,7 +627,7 @@ export async function uploadBackgroundImage(
   // Backgrounds can be larger but still need a sane cap.
   // Try Firebase Storage first, fall back to a compressed data URL if it fails.
   try {
-    const compressed = await compressImageToBlob(file, 1920, 0.85);
+    const compressed = await compressImageToBlob(file, 2560, 0.88);
     const fileName = safeFileName(
       file instanceof File ? file : new File([file], "background.jpg"),
     );

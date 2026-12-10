@@ -2021,3 +2021,121 @@ html:not(.tl-intro-skip):not(.tl-intro-done) body {
 @media (prefers-reduced-motion: reduce) {
   .app-page-enter { animation: none; }
 }
+
+/* ── List cover header on phones (ListHeader → MobileListHero) ── */
+.tl-list-hero-inner {
+  padding-top: 12px;
+  gap: 22px;
+}
+/* ── List full-screen background (ListBackground) ── */
+.tl-list-bg {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  /* Large viewport: no light strip when the phone's browser bars collapse */
+  height: 100vh;
+  height: 100lvh;
+  z-index: 0;
+  overflow: hidden;
+  background-color: #0b1020;
+  pointer-events: none;
+}
+.tl-list-bg-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+.tl-list-bg-blur {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  filter: blur(36px) saturate(1.25) brightness(0.85);
+  transform: scale(1.25); /* hide the soft blur edges */
+}
+.tl-list-bg-sharp {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  object-fit: cover;
+  object-position: center;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 62%, transparent 100%);
+}
+.tl-list-bg-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.3);
+}
+@media (max-width: 767px) {
+  /* Phones: a touch darker at the top so the header reads on any photo */
+  .tl-list-bg-scrim {
+    background:
+      linear-gradient(180deg, rgba(2, 6, 23, 0.42) 0%, rgba(2, 6, 23, 0) 30%),
+      rgba(0, 0, 0, 0.26);
+  }
+}
+.tl-hero-btn,
+.tl-icon-btn.tl-hero-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  color: #fff;
+  background-color: rgba(15, 23, 42, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  backdrop-filter: blur(14px) saturate(140%);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+.tl-hero-pill { padding: 0 14px; }
+.tl-hero-btn:active,
+.tl-icon-btn.tl-hero-btn:active {
+  transform: scale(0.94);
+  background-color: rgba(15, 23, 42, 0.5);
+}
+.tl-icon-btn.tl-hero-btn:hover { color: #fff; background-color: rgba(15, 23, 42, 0.42); }
+.tl-hero-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  background-color: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+@media (max-width: 767px) {
+  /* Status-bar strip turns translucent over the cover instead of a solid
+     white/light band */
+  .tl-hero-page .tl-statusbar {
+    background-color: rgba(2, 6, 23, 0.38);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+  }
+}
+
+/* Empty states that sit directly on a list's photo background */
+.tl-on-photo .tl-empty h3 {
+  color: #fff !important;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
+}
+.tl-on-photo .tl-empty p {
+  color: rgba(255, 255, 255, 0.82) !important;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.4);
+}
